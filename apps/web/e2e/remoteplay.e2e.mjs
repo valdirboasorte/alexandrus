@@ -93,7 +93,12 @@ async function run(windowTitle, viewers) {
   await host.getByRole('radio', { name: 'Mais fluido' }).click();
   check('perfil mais fluido: 60 FPS', /60 FPS/.test(await host.locator('.source-panel__summary-hint').innerText()));
   // som: sem a Ponte neste teste, pelo navegador
-  await host.getByRole('radio', { name: 'Pelo navegador' }).click();
+  check('som começa em "Som do app (sem instalar)"', (await host.getByRole('radio', { name: 'Som do app (sem instalar)' }).getAttribute('aria-checked')) === 'true');
+  check('explica o botão "Compartilhar também o áudio do app"', await host.locator('.note', { hasText: 'Compartilhar também o áudio do app' }).first().isVisible());
+  // Ponte escolhida, mas fechada (nesta máquina ela não está aberta): não pode ir mudo
+  await host.getByRole('radio', { name: 'Só o Remote Play (Ponte)' }).click();
+  check('com a Ponte fechada, avisa que o som vem pelo navegador', await host.getByText('Enquanto a Ponte não estiver aberta, o som vem pelo navegador').isVisible());
+  check('e não diz que vai sem som', (await host.locator('.note', { hasText: 'vai sem som' }).count()) === 0);
   await host.getByRole('button', { name: 'Iniciar compartilhamento' }).click();
   await host.waitForSelector('.stage', { timeout: 15000 });
 
@@ -121,6 +126,15 @@ try {
   check('teto total de 10 Mbps dividido entre 2 espectadores (5 Mbps cada)', caps.length === 2 && caps.every((b) => b === 5_000_000), JSON.stringify(caps));
   const fps = await a.host.evaluate(() => window.__pcs.filter((pc) => pc.connectionState === 'connected').map((pc) => pc.getSenders().find((s) => s.track?.kind === 'video')?.getParameters().encodings?.[0]?.maxFramerate));
   check('envio limitado a 60 FPS', fps.every((f) => f === 60), JSON.stringify(fps));
+  // a automação do Chrome não liga o "áudio do app" no seletor: o som não vem, e o Alexandrus
+  // precisa dizer isso (prova de que pediu o som ao navegador em vez de transmitir mudo de propósito)
+  check(
+    'pediu o som ao navegador e avisa que não veio',
+    await a.host
+      .locator('.note', { hasText: 'o navegador não entregou o som' })
+      .waitFor({ timeout: 4000 })
+      .then(() => true, () => false),
+  );
   const chip = await a.host.locator('.stage-chip__text').first().innerText();
   log('chip:', chip.replace(/\s+/g, ' '));
   await a.host.mouse.move(300, 300);

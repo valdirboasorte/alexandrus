@@ -72,7 +72,7 @@ capturar a saída inteira do Windows** (que contém a call do Discord).
 | Tela inteira (navegador) | monitor | som do **sistema inteiro** | **Não** — inclui a call | Chrome/Edge; o Alexandrus avisa e deixa desligado por padrão |
 | Jogo/app com a Ponte | janela ou monitor (navegador) | som **de um processo** (WASAPI process loopback) | **Sim** | Windows 10 2004+ / 11 e a Ponte aberta |
 | Tudo menos o Discord (Ponte) | qualquer | sistema inteiro **exceto** a árvore de processos escolhida | Sim | Windows 10 2004+ / 11 e a Ponte aberta |
-| PS Remote Play | janela do Remote Play | só o processo `RemotePlay.exe` (Ponte, escolhido sozinho); plano B "tudo menos o Discord"; sem Ponte, o som da janela pelo navegador | Sim (nunca usa o sistema inteiro) | Ponte para o som garantido |
+| PS Remote Play | janela do Remote Play | padrão: o som do app pelo navegador ("Compartilhar também o áudio do app", Windows 11 + Chrome/Edge 141+); com a Ponte, só o processo `RemotePlay.exe` ou "tudo menos o Discord"; Ponte fechada cai para o navegador (nunca mudo); sistema inteiro só com consentimento | Sim, exceto no sistema inteiro | Windows 11 + Chrome/Edge 141+ sem instalar nada; Ponte nos outros casos |
 
 ### PS Remote Play sem travar
 

@@ -115,8 +115,9 @@ export async function captureDisplay(
     surfaceSwitching: 'include',
     monitorTypeSurfaces: 'include',
     systemAudio: opts.allowSystemAudio ? 'include' : 'exclude',
-    // Chrome 141+: áudio da própria janela. Nunca 'system' aqui.
-    windowAudio: opts.wantBrowserAudio ? 'window' : 'exclude',
+    // Chrome 141+: o som de uma janela escolhida. Só do próprio app ('window'),
+    // a não ser que a pessoa tenha aceitado o som do sistema inteiro ('system').
+    windowAudio: opts.allowSystemAudio ? 'system' : opts.wantBrowserAudio ? 'window' : 'exclude',
     // Não transmitir o som que a própria página do Alexandrus toca.
     restrictOwnAudio: true,
     preferCurrentTab: false,

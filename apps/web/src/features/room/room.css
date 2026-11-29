@@ -1739,3 +1739,11 @@ button.stage-chip__btn:active {
   background: linear-gradient(180deg, #d6fb8a, #48b52c);
   box-shadow: 0 0 4px rgba(166, 230, 76, 0.7);
 }
+
+/* escolhas dentro de um aviso (ex.: Ponte ou som do sistema) */
+.audio-options__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 8px;
+}

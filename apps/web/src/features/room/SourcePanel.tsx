@@ -10,6 +10,7 @@ import {
   type RemotePlayProfile,
   type SourceChoice,
 } from '../../lib/capture.ts';
+import { detectBrowser, type BrowserInfo } from '../../lib/capabilities.ts';
 import { probePonte, type PonteClient, type PonteStatus } from '../../lib/ponte.ts';
 import { PonteSessions } from './PonteSessions.tsx';
 import { PonteSetup } from './PonteSetup.tsx';
@@ -31,11 +32,24 @@ type MonitorAudio = 'ponte-app' | 'ponte-exclude' | 'system';
 /** Som de um app: pelo navegador ("Compartilhar também o áudio do app", Chrome/Edge 141+) ou pela Ponte. */
 type AppAudio = 'browser' | 'ponte';
 /**
- * Som do PS Remote Play. O navegador nem sempre entrega o som dessa janela,
- * e o "sistema inteiro" leva o Discord junto. Pela Ponte vai só o processo do
- * Remote Play; se ele tocar o som por outro processo, "tudo menos o Discord".
+ * Som do PS Remote Play.
+ * - browser: o som do app pelo próprio navegador ("Compartilhar também o áudio
+ *   do app"), sem instalar nada. Precisa de Windows 11 e Chrome/Edge 141+.
+ * - remoteplay / sem-discord: pela Ponte (só o processo do Remote Play, ou tudo
+ *   menos o Discord). Se a Ponte não estiver aberta, cai para o navegador:
+ *   nunca transmite mudo por falta dela.
+ * - system: o som do sistema inteiro, só com consentimento (leva o Discord).
  */
-type RpAudio = 'remoteplay' | 'sem-discord' | 'browser';
+type RpAudio = 'browser' | 'remoteplay' | 'sem-discord' | 'system';
+
+/** O navegador deste computador entrega o som de UM app? (Windows 11 + Chrome/Edge 141+) */
+function appAudioSupport(b: BrowserInfo | null): 'sim' | 'nao' | 'talvez' {
+  if (!b) return 'talvez';
+  const chromium = b.name === 'Chrome' || b.name === 'Edge';
+  if (!chromium || (b.major ?? 0) < 141) return 'nao';
+  if (b.os === 'Windows 10') return 'nao';
+  return b.os === 'Windows 11' ? 'sim' : 'talvez';
+}
 const REMOTE_PLAY_EXE = /^remoteplay(\.exe)?$/i;
 
 interface Props {
@@ -64,19 +78,25 @@ export function SourcePanel(p: Props) {
   const [app, setApp] = useState<{ pid: number; name: string } | null>(null);
   const [excluded, setExcluded] = useState<{ pid: number; name: string } | null>(null);
   const [systemOk, setSystemOk] = useState(false);
-  const [rpAudio, setRpAudio] = useState<RpAudio>(p.windows ? 'remoteplay' : 'browser');
+  // sem instalar nada primeiro: o som do app pelo navegador
+  const [rpAudio, setRpAudio] = useState<RpAudio>('browser');
+  const [browserInfo, setBrowserInfo] = useState<BrowserInfo | null>(null);
+  useEffect(() => {
+    void detectBrowser().then(setBrowserInfo);
+  }, []);
+  const browserAppAudio = appAudioSupport(browserInfo);
   const [rpProfile, setRpProfile] = useState<RemotePlayProfile>('liso');
   /** Ajustes de antes de escolher o Remote Play (voltam se trocar de fonte). */
   const beforeRp = useRef<CaptureSettings | null>(null);
   // sem Windows não há Ponte: o som só pode vir do navegador
   useEffect(() => {
-    if (!p.windows) setRpAudio('browser');
+    if (!p.windows) setRpAudio((a) => (a === 'remoteplay' || a === 'sem-discord' ? 'browser' : a));
   }, [p.windows]);
 
   const ponteReady = p.ponteStatus === 'ready';
   const needsPonte =
     p.audioEnabled &&
-    ((choice === 'app' && appAudio === 'ponte') || (choice === 'monitor' && monitorAudio !== 'system') || (choice === 'remoteplay' && rpAudio !== 'browser'));
+    ((choice === 'app' && appAudio === 'ponte') || (choice === 'monitor' && monitorAudio !== 'system') || (choice === 'remoteplay' && (rpAudio === 'remoteplay' || rpAudio === 'sem-discord')));
   /** A lista da Ponte está escolhendo quem fica de fora (e não de quem vem o som). */
   const excludeMode = (choice === 'monitor' && monitorAudio === 'ponte-exclude') || (choice === 'remoteplay' && rpAudio === 'sem-discord');
 
@@ -135,15 +155,18 @@ export function SourcePanel(p: Props) {
         return { kind: 'browser' };
       case 'app':
         if (appAudio === 'browser') return { kind: 'browser' };
-        return app && ponteReady ? { kind: 'ponte', pid: app.pid, name: app.name, mode: 'include' } : { kind: 'none' };
+        // Ponte escolhida mas fechada: tenta o som do app pelo navegador em vez de ir mudo
+        return app && ponteReady ? { kind: 'ponte', pid: app.pid, name: app.name, mode: 'include' } : { kind: 'browser' };
       case 'window':
         return { kind: 'browser' };
       case 'remoteplay':
-        // nunca o sistema inteiro: levaria o Discord
         if (rpAudio === 'browser') return { kind: 'browser' };
+        // sistema inteiro (leva o Discord): só com o "entendi" marcado
+        if (rpAudio === 'system') return systemOk ? { kind: 'system' } : { kind: 'browser' };
+        // Ponte escolhida mas fechada: cai para o som do app pelo navegador, nunca mudo
         if (rpAudio === 'sem-discord')
-          return excluded && ponteReady ? { kind: 'ponte', pid: excluded.pid, name: excluded.name, mode: 'exclude' } : { kind: 'none' };
-        return app && ponteReady ? { kind: 'ponte', pid: app.pid, name: app.name, mode: 'include' } : { kind: 'none' };
+          return excluded && ponteReady ? { kind: 'ponte', pid: excluded.pid, name: excluded.name, mode: 'exclude' } : { kind: 'browser' };
+        return app && ponteReady ? { kind: 'ponte', pid: app.pid, name: app.name, mode: 'include' } : { kind: 'browser' };
       case 'monitor':
         if (monitorAudio === 'system') return systemOk ? { kind: 'system' } : { kind: 'none' };
         if (monitorAudio === 'ponte-exclude')
@@ -153,8 +176,10 @@ export function SourcePanel(p: Props) {
   }
 
   const req = request();
-  // Sem a Ponte, o cartão de instalação já explica; o aviso só vale depois.
-  const silentWarning = p.audioEnabled && req.kind === 'none' && !(needsPonte && p.windows && !ponteReady);
+  // vai sem som: sempre avisa, ao lado do botão (antes ficava escondido atrás do cartão da Ponte)
+  const silentWarning = p.audioEnabled && req.kind === 'none';
+  /** Pediu Ponte, ela não está aberta e o som vai cair para o navegador. */
+  const ponteFallback = needsPonte && !ponteReady && req.kind === 'browser';
 
   return (
     <div className="source-panel">
@@ -259,14 +284,48 @@ export function SourcePanel(p: Props) {
           <div className="audio-options">
             <Segmented
               label="Som do Remote Play"
-              value={rpAudio}
+              value={rpAudio === 'system' ? 'browser' : rpAudio}
               onChange={(v) => setRpAudio(v)}
               options={[
-                { value: 'remoteplay', label: 'Só o Remote Play', disabled: !p.windows },
-                { value: 'sem-discord', label: 'Tudo menos o Discord', disabled: !p.windows },
-                { value: 'browser', label: 'Pelo navegador' },
+                { value: 'browser', label: 'Som do app (sem instalar)' },
+                { value: 'remoteplay', label: 'Só o Remote Play (Ponte)', disabled: !p.windows },
+                { value: 'sem-discord', label: 'Tudo menos o Discord (Ponte)', disabled: !p.windows },
               ]}
             />
+            {rpAudio === 'browser' && browserAppAudio !== 'nao' && (
+              <Note tone="ok" icon="window">
+                Sem instalar nada. No seletor do navegador: aba <strong>Janela</strong> → <strong>PS Remote Play</strong> → ligue{' '}
+                <strong>“Compartilhar também o áudio do app”</strong> (embaixo, à esquerda) → Compartilhar. Vai só o som do Remote Play; o Discord fica de fora.
+                {browserAppAudio === 'talvez' && ' Esse botão aparece no Chrome ou Edge 141+ com Windows 11.'}
+              </Note>
+            )}
+            {(rpAudio === 'browser' || rpAudio === 'system') && browserAppAudio === 'nao' && (
+              <Note tone="warn" icon="alert">
+                Neste computador ({browserInfo?.os ?? 'Windows'} · {browserInfo?.name ?? 'navegador'} {browserInfo?.major ?? ''}) o navegador não consegue
+                pegar o som só do Remote Play: isso precisa do Windows 11 com Chrome ou Edge 141 ou mais novo. Sem instalar nada, sobra o som do sistema
+                inteiro, e aí o Discord vai junto.
+                <span className="audio-options__choices">
+                  <button type="button" className="link-btn" onClick={() => setRpAudio('remoteplay')} disabled={!p.windows}>
+                    Usar a Ponte (27 KB, só o jogo)
+                  </button>
+                  {rpAudio !== 'system' && (
+                    <button type="button" className="link-btn" onClick={() => setRpAudio('system')}>
+                      Usar o som do sistema inteiro
+                    </button>
+                  )}
+                </span>
+              </Note>
+            )}
+            {rpAudio === 'system' && (
+              <Note tone="warn">
+                No seletor, escolha a <strong>Tela inteira</strong> e ligue <strong>“Compartilhar áudio do sistema”</strong>. Vai todo o som do PC, inclusive o
+                Discord: quem está na call ouve as vozes de volta, atrasadas (com fone de ouvido do lado de quem assiste, incomoda menos).
+                <label className="consent">
+                  <input type="checkbox" checked={systemOk} onChange={(e) => setSystemOk(e.target.checked)} />
+                  Entendi, quero mesmo assim
+                </label>
+              </Note>
+            )}
             {rpAudio === 'remoteplay' && (
               <p className="audio-options__hint">Pela Alexandrus Ponte, vai só o som do processo do Remote Play. O Discord e o resto ficam de fora.</p>
             )}
@@ -274,12 +333,6 @@ export function SourcePanel(p: Props) {
               <p className="audio-options__hint">
                 Para quando o Remote Play toca o som por outro processo: vai o som de todos os programas, menos o Discord. Feche músicas e vídeos antes.
               </p>
-            )}
-            {rpAudio === 'browser' && (
-              <Note tone="warn" icon="window">
-                No seletor do navegador, vá em <strong>Janela</strong>, escolha <strong>PS Remote Play</strong> e deixe ligado{' '}
-                <strong>“Compartilhar também o áudio do app”</strong>. Alguns PCs não entregam o som dessa janela; se sair mudo, use a Ponte.
-              </Note>
             )}
           </div>
         )}
@@ -315,6 +368,11 @@ export function SourcePanel(p: Props) {
 
         {needsPonte && p.windows && !ponteReady && (
           <PonteSetup status={p.ponteStatus} busyElsewhere={busyElsewhere} onTakeOver={() => void p.ponte.connect()} />
+        )}
+        {ponteFallback && (
+          <p className="audio-options__hint">
+            Enquanto a Ponte não estiver aberta, o som vem pelo navegador (som do app): no seletor, ligue “Compartilhar também o áudio do app”.
+          </p>
         )}
 
         {needsPonte && ponteReady && (
@@ -352,7 +410,18 @@ export function SourcePanel(p: Props) {
       </details>
 
       {silentWarning && (
-        <Note tone="warn">Do jeito que está, a transmissão vai sem som. {choice === 'app' || needsPonte ? 'Escolha um programa na lista.' : ''}</Note>
+        <Note tone="warn">
+          Do jeito que está, a transmissão vai sem som.{' '}
+          {needsPonte && !ponteReady
+            ? 'Abra a Alexandrus Ponte ou escolha outra opção de som.'
+            : choice === 'remoteplay' && rpAudio === 'system'
+              ? 'Marque “Entendi” para usar o som do sistema.'
+              : needsPonte
+                ? 'Escolha um programa na lista.'
+                : choice === 'monitor' && monitorAudio === 'system'
+                  ? 'Marque “Entendi” para usar o som do sistema.'
+                  : ''}
+        </Note>
       )}
       {!p.canCapture && <Note tone="bad">Este navegador não captura a tela. Para transmitir, abra a sala no Chrome ou no Edge de um computador.</Note>}
 

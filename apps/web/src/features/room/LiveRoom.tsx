@@ -300,6 +300,7 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
                 ? 'Use “Trocar fonte” e deixe ligado “Compartilhar também o áudio da guia”.'
                 : ''}
             {windows ? ' Se o seu navegador não tiver essa opção, a Alexandrus Ponte resolve.' : ''}
+            {live.choice === 'remoteplay' && ' Sem a Ponte, em “Trocar fonte” dá para usar o som do sistema inteiro (o Discord vai junto).'}
           </Note>
         )}
         {live?.route === 'system' && <Note tone="warn">Som do sistema inteiro: quem está na call pode se ouvir em eco.</Note>}

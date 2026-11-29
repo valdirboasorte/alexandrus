@@ -8,13 +8,14 @@ import { ERR_TEXT } from '../store.ts';
 import { PgSection, PgNotice } from '../ui.tsx';
 import './tools.css';
 
-type BoolKey = 'enabled' | 'sounds' | 'reactions' | 'vfx' | 'asks' | 'calm';
+type BoolKey = 'enabled' | 'sounds' | 'reactions' | 'vfx' | 'asks' | 'throws' | 'calm';
 
 const ROWS: { key: BoolKey; label: string; on: string }[] = [
   { key: 'enabled', label: 'Playground ligado', on: 'Playground ligado' },
   { key: 'sounds', label: 'Sons da Concha Sonora', on: 'Sons liberados' },
   { key: 'reactions', label: 'Reações', on: 'Reações liberadas' },
   { key: 'vfx', label: 'Eventos visuais', on: 'Eventos visuais liberados' },
+  { key: 'throws', label: 'Arremessos, rodo e mosquinha na tela de quem transmite', on: 'Arremessos liberados' },
   { key: 'asks', label: 'Pedidos para o anfitrião', on: 'Pedidos liberados' },
   { key: 'calm', label: 'Modo calmo: sem sons nem eventos, reações espaçadas', on: 'Modo calmo ligado' },
 ];

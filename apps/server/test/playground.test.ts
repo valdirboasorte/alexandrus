@@ -730,3 +730,123 @@ test('Playground: uma conexão não troca de identidade no meio', async () => {
     await app.close();
   }
 });
+
+/* ================= Arremessos na tela ================= */
+
+describe('Playground: arremessos, rodo e mosquinha', () => {
+  /** Mundo onde só a tela do anfitrião está ao vivo. */
+  const worldWithScreen = () => {
+    const w = new World();
+    const host = w.join('host', 'Ana', true).actor;
+    const bia = w.join('bia', 'Bia').actor;
+    const ctx = () => ({ ...w.ctx(), screens: () => ['host'] });
+    const act = (a: PgActor, raw: unknown) => w.eng.handle(ctx(), a, raw);
+    return { w, host, bia, act };
+  };
+
+  test('tomate chega para todos no mesmo ponto e conta nas estatísticas', () => {
+    const { host, bia, act } = worldWithScreen();
+    const res = act(bia, { k: 'throw', item: 'tomate', s: 'host', x: 420, y: 610 });
+    const t = need(ev(res, host, bia), 'throw').t;
+    assert.equal(t.item, 'tomate');
+    assert.equal(t.x, 420);
+    assert.equal(t.y, 610);
+    assert.equal(t.by, 'Bia');
+    assert.equal(t.s, 'host');
+  });
+
+  test('munição: 10 de uma vez, a 11ª espera; recarrega com o tempo', () => {
+    const { w, bia, act } = worldWithScreen();
+    // 130 ms entre um e outro: abaixo do limite da sala (8/s), testa só a munição
+    for (let i = 0; i < 10; i++) {
+      assert.equal(errOf(act(bia, { k: 'throw', item: 'tomate', s: 'host', x: 500, y: 500 }), bia), undefined, `tomate ${i + 1}`);
+      w.advance(130);
+    }
+    const r = act(bia, { k: 'throw', item: 'tomate', s: 'host', x: 500, y: 500 });
+    assert.equal(errOf(r, bia), 'cooldown');
+    assert.ok((pick(ev(r, bia, bia), 'err')?.retry ?? 0) > 0);
+    w.advance(1500);
+    assert.equal(errOf(act(bia, { k: 'throw', item: 'tomate', s: 'host', x: 500, y: 500 }), bia), undefined);
+  });
+
+  test('sala inteira: no máximo 8 arremessos por segundo', () => {
+    const { w, host, act } = worldWithScreen();
+    const extra = [1, 2, 3].map((i) => w.join('p' + i, 'P' + i).actor);
+    const all = [host, ...extra];
+    const codes = Array.from({ length: 10 }, (_, i) => errOf(act(all[i % all.length], { k: 'throw', item: 'tomate', s: 'host', x: 9, y: 9 }), all[i % all.length]));
+    assert.equal(codes.filter((c) => c === undefined).length, 8);
+    assert.equal(codes.filter((c) => c === 'busy').length, 2);
+  });
+
+  test('pedrinha custa 3', () => {
+    const { bia, act } = worldWithScreen();
+    for (let i = 0; i < 3; i++) assert.equal(errOf(act(bia, { k: 'throw', item: 'pedra', s: 'host', x: 1, y: 1 }), bia), undefined);
+    assert.equal(errOf(act(bia, { k: 'throw', item: 'pedra', s: 'host', x: 1, y: 1 }), bia), 'cooldown');
+  });
+
+  test('alvo precisa ser uma tela ao vivo; coordenada fora da imagem é inválida', () => {
+    const { bia, act } = worldWithScreen();
+    assert.equal(errOf(act(bia, { k: 'throw', item: 'ovo', s: 'bia', x: 10, y: 10 }), bia), 'invalid');
+    assert.equal(errOf(act(bia, { k: 'throw', item: 'ovo', s: 'host', x: 1001, y: 10 }), bia), 'invalid');
+    assert.equal(errOf(act(bia, { k: 'throw', item: 'carimbo', s: 'host', x: 10, y: 10 }), bia), 'invalid', 'carimbo sem texto');
+    const ok = act(bia, { k: 'throw', item: 'carimbo', s: 'host', x: 10, y: 10, st: 2 });
+    assert.equal(need(ev(ok, bia, bia), 'throw').t.st, 2);
+  });
+
+  test('anfitrião desliga os arremessos; modo calmo também segura; silenciado não joga', () => {
+    const { host, bia, act } = worldWithScreen();
+    act(host, { k: 'settings', patch: { throws: false } });
+    assert.equal(errOf(act(bia, { k: 'throw', item: 'tomate', s: 'host', x: 5, y: 5 }), bia), 'disabled');
+    act(host, { k: 'settings', patch: { throws: true, calm: true } });
+    assert.equal(errOf(act(bia, { k: 'fly', s: 'host' }), bia), 'disabled');
+    act(host, { k: 'settings', patch: { calm: false } });
+    act(host, { k: 'mute', peer: 'bia', on: true });
+    assert.equal(errOf(act(bia, { k: 'throw', item: 'tomate', s: 'host', x: 5, y: 5 }), bia), 'muted');
+  });
+
+  test('rodo limpa para todos; quem transmite limpa a própria tela sem esperar a vez pessoal', () => {
+    const { w, host, bia, act } = worldWithScreen();
+    const r = act(bia, { k: 'wipe', s: 'host' });
+    assert.equal(need(ev(r, host, bia), 'wipe').by, 'Bia');
+    w.advance(10);
+    assert.equal(errOf(act(host, { k: 'wipe', s: 'host' }), host), 'busy', 'intervalo da sala');
+    w.advance(3000);
+    assert.equal(errOf(act(bia, { k: 'wipe', s: 'host' }), bia), 'cooldown', 'vez pessoal da Bia');
+    assert.equal(errOf(act(host, { k: 'wipe', s: 'host' }), host), undefined, 'anfitrião limpa a própria tela');
+  });
+
+  test('mosquinha: uma por vez, acerto conferido pelo trajeto, primeiro leva', async () => {
+    const { flyPos } = await import('../../../packages/protocol/src/playground.ts');
+    const { w, host, bia, act } = worldWithScreen();
+    const fly = need(ev(act(bia, { k: 'fly', s: 'host' }), host, bia), 'fly').fly;
+    assert.equal(errOf(act(host, { k: 'fly', s: 'host' }), host), 'busy');
+    w.advance(3000);
+    // clique longe: nada acontece
+    const p = flyPos(fly.seed, w.now);
+    const far = { x: p.x > 500 ? 40 : 960, y: p.y > 500 ? 60 : 940 };
+    assert.deepEqual(act(host, { k: 'swat', id: fly.id, ...far }).out, []);
+    w.advance(200);
+    // clique em cima da mosca (com 200 ms de atraso de rede)
+    const q = flyPos(fly.seed, w.now - 200);
+    const hit = act(host, { k: 'swat', id: fly.id, x: Math.round(q.x), y: Math.round(q.y) });
+    const sw = need(ev(hit, bia, host), 'swat');
+    assert.equal(sw.by, 'Ana');
+    // a mosca acabou: outro tapa não vale
+    w.advance(200);
+    assert.equal(errOf(act(bia, { k: 'swat', id: fly.id, x: Math.round(q.x), y: Math.round(q.y) }), bia), 'invalid');
+    // nova mosca só depois do intervalo da sala
+    w.advance(41_000);
+    assert.equal(errOf(act(host, { k: 'fly', s: 'host' }), host), undefined);
+  });
+
+  test('estatísticas contam arremessos, moscas e rodos', () => {
+    const { w, host, bia, act } = worldWithScreen();
+    act(bia, { k: 'throw', item: 'tomate', s: 'host', x: 5, y: 5 });
+    act(bia, { k: 'wipe', s: 'host' });
+    w.advance(2000);
+    const st = need(ev(act(host, { k: 'stats' }), host, host), 'stats').v.stats;
+    assert.equal(st.throws, 1);
+    assert.equal(st.wipes, 1);
+    assert.equal(st.swats, 0);
+  });
+});

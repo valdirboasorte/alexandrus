@@ -237,6 +237,15 @@ function Accessory({ acc, s }: { acc: PetAccessory; s: number }) {
           {art}
         </span>
       );
+    case 'tomatinho':
+      art = (
+        <svg viewBox="0 0 120 60" width={w} height={w / 2}>
+          <path d="M60 18c16 0 28 8 28 20H32c0-12 12-20 28-20Z" fill="#f2311d" stroke="#fff" strokeWidth="2" />
+          <path d="M60 18c-3-6-10-8-15-6 5 2 7 5 8 8-6-1-10 1-12 5 6 0 11 0 14-1-1 3-1 6 1 8 1-3 3-5 4-6 1 1 3 3 4 6 2-2 2-5 1-8 3 1 8 1 14 1-2-4-6-6-12-5 1-3 3-6 8-8-5-2-12 0-15 6Z" fill="#48b52c" stroke="#fff" strokeWidth="1.2" />
+          <ellipse cx="48" cy="27" rx="7" ry="3" fill="#fff" opacity="0.55" />
+        </svg>
+      );
+      return <span className="pg-pet__acc pg-pet__acc--hat">{art}</span>;
     case 'aureola':
       art = (
         <svg viewBox="0 0 120 30" width={w} height={w / 4}>
@@ -418,6 +427,7 @@ export default function PetNest() {
 }
 
 const STAT_WORD: Record<string, string> = {
+  throws: 'arremessos na tela',
   reactions: 'reações',
   bubbles: 'bolhas estouradas',
   polls: 'votações',

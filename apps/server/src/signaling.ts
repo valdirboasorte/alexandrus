@@ -130,6 +130,11 @@ function pgActors(registry: RoomRegistry, room: Room, without?: Conn) {
   return registry.everyone(room).flatMap((o) => (o !== without && o.pg ? [o.pg.actor] : []));
 }
 
+/** Quem está com a tela ao vivo (alvos possíveis de arremessos e da mosquinha). */
+function liveScreens(registry: RoomRegistry, room: Room) {
+  return registry.everyone(room).flatMap((o) => (o.stream.live ? [o.id] : []));
+}
+
 /** Entrega o resultado do motor: cada destino vira um conjunto de conexões. */
 function deliver(registry: RoomRegistry, room: Room, from: Conn, res: PgResult) {
   if (res.sub && from.pg) from.pg.paint = res.sub.on;
@@ -365,7 +370,7 @@ export function createSignaling(registry: RoomRegistry, opts: { isAllowed?: (req
         case 'pg': {
           const c = conn;
           const a = msg.a;
-          const ctx: PgContext = { now: Date.now(), actors: () => pgActors(registry, r) };
+          const ctx: PgContext = { now: Date.now(), actors: () => pgActors(registry, r), screens: () => liveScreens(registry, r) };
           if (!r.pg) r.pg = new PlaygroundEngine();
           if (typeof a === 'object' && a !== null && (a as { k?: unknown }).k === 'sync') {
             const cid = (a as { cid?: unknown }).cid;

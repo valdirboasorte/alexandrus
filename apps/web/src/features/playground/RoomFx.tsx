@@ -7,6 +7,8 @@ import { getPrefs, usePrefs } from './prefs.ts';
 import { playSound, playUi, unlockAudio } from './sfx.ts';
 import type { PlaygroundStore } from './store.ts';
 import { PgPollChip } from './RoomBits.tsx';
+import { AimHint, ArsenalTray } from './Arsenal.tsx';
+import { setArsenal, useArsenal } from './arsenal.ts';
 import { spinAnimation, targetRotation, Wheel } from './tools/Wheel.tsx';
 import './tools/randomizer.css';
 
@@ -45,9 +47,14 @@ interface FxProps {
   /** Bandeja de reações aberta (fica aqui, fora do dock, que rola e cortaria). */
   tray: boolean;
   onTrayClose: () => void;
+  /** Tela em foco (alvo do rodo e da mosquinha) e de quem é. */
+  screen: string | null;
+  screenName: string;
 }
 
-export const RoomFx = memo(function RoomFx({ store, leak, wheelOpen, pollChip, onPoll, tray, onTrayClose }: FxProps) {
+export const RoomFx = memo(function RoomFx({ store, leak, wheelOpen, pollChip, onPoll, tray, onTrayClose, screen, screenName }: FxProps) {
+  const arsenal = useArsenal();
+  const closeArsenal = useCallback(() => setArsenal({ open: false }), []);
   const prefs = usePrefs();
   const [floats, setFloats] = useState<Float[]>([]);
   const [vfx, setVfx] = useState<{ id: number; v: VfxKind; by: string } | null>(null);
@@ -141,6 +148,12 @@ export const RoomFx = memo(function RoomFx({ store, leak, wheelOpen, pollChip, o
           </span>
         </span>
       )}
+      {arsenal.open && (
+        <div className="pg-fx__tray">
+          <ArsenalTray store={store} screen={screen} screenName={screenName} onClose={closeArsenal} />
+        </div>
+      )}
+      <AimHint store={store} />
       {tray && (
         <div className="pg-fx__tray">
           <ReactionTray store={store} onClose={onTrayClose} />

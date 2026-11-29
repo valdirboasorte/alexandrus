@@ -1,0 +1,647 @@
+/*
+ * Arremessos na tela de quem transmite. Tudo por cima do vídeo, só aqui no
+ * Alexandrus. Só transform/opacity animam; cada marca anima uma vez e some.
+ */
+
+.pg-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.pg-screen__box {
+  position: absolute;
+}
+
+/* mira: só existe com algo na mão */
+.pg-aim {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40' viewBox='0 0 40 40'%3E%3Ccircle cx='20' cy='20' r='13' fill='none' stroke='%23052c63' stroke-width='5' opacity='.45'/%3E%3Ccircle cx='20' cy='20' r='13' fill='none' stroke='%23fff' stroke-width='2.5'/%3E%3Ccircle cx='20' cy='20' r='3.5' fill='%23ff3d2e' stroke='%23fff' stroke-width='1.5'/%3E%3Cpath d='M20 1v8M20 31v8M1 20h8M31 20h8' stroke='%23fff' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E")
+      20 20,
+    crosshair;
+}
+
+/* ---------------- projétil voando ---------------- */
+
+.pg-proj {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.pg-proj__obj {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  translate: -50% -50%;
+  will-change: transform;
+  filter: drop-shadow(0 8px 6px rgba(0, 20, 60, 0.35));
+}
+
+.pg-proj__obj svg {
+  display: block;
+}
+
+/* ---------------- marca na tela ---------------- */
+
+/*
+ * A marca não anima enquanto está parada na tela: cada animação ativa custa
+ * atualização de estilo a cada quadro, mesmo na placa de vídeo. Ela anima ao
+ * entrar (280 ms), os pingos escorrem (1,8 s) e ela some no fim (1,1 s).
+ */
+.pg-splat {
+  position: absolute;
+  translate: -50% -50%;
+}
+
+.pg-splat[data-fading] {
+  animation: pg-fade-out 1100ms ease-in forwards;
+}
+
+@keyframes pg-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.pg-splat__in {
+  position: absolute;
+  inset: 0;
+  animation: pg-splat-in 280ms cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+
+@keyframes pg-splat-in {
+  from {
+    transform: scale(0.25);
+  }
+  60% {
+    transform: scale(1.14, 0.94);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+/* a imagem tem 30% de margem (pingos e trincas passam da borda) */
+.pg-splat__img {
+  position: absolute;
+  left: -15%;
+  top: -15%;
+  width: 130%;
+  height: 130%;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* torta escorrega e buquê cai: pela Web Animations API, em px (ver ScreenFx) */
+
+/* vidro trincado aparece de estalo */
+.pg-splat--pedra .pg-splat__in {
+  animation: pg-crack-in 160ms ease-out both;
+}
+
+@keyframes pg-crack-in {
+  from {
+    transform: scale(0.55);
+    opacity: 0.4;
+  }
+}
+
+/* carimbo: desce batendo */
+.pg-splat--carimbo .pg-splat__in {
+  animation: pg-stamp 300ms cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+
+@keyframes pg-stamp {
+  from {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+  55% {
+    transform: scale(0.94);
+    opacity: 1;
+  }
+}
+
+/* coração adesivo: gruda e balança uma vez */
+.pg-splat--coracao .pg-splat__img {
+  animation: pg-wobble 900ms ease-in-out 300ms 1;
+}
+
+@keyframes pg-wobble {
+  25% {
+    transform: rotate(-8deg) scale(1.04);
+  }
+  75% {
+    transform: rotate(7deg);
+  }
+}
+
+/* buquê: bate e cai, ficam as pétalas */
+.pg-splat__bouquet {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+}
+
+/* pingos que escorrem: a moldura corta, a gota desce com a ponta redonda */
+.pg-drip {
+  position: absolute;
+  top: 46%;
+  overflow: hidden;
+  translate: -50% 0;
+}
+
+.pg-drip__in {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 0 0 999px 999px;
+  box-shadow: inset -2px 0 0 rgba(255, 255, 255, 0.35);
+  transform: translateY(-100%);
+}
+
+/* confete */
+.pg-confetto {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 9px;
+  height: 13px;
+  margin: -6px 0 0 -4px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+}
+
+/* nome de quem jogou: aparece e some */
+.pg-splat__by {
+  position: absolute;
+  left: 50%;
+  top: 92%;
+  translate: -50% 0;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: rgba(4, 50, 120, 0.55);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+  animation: pg-by 2s var(--ease-out) forwards;
+}
+
+.pg-splat__by[data-mine] {
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ink);
+}
+
+@keyframes pg-by {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* rodo: a lâmina desce e as marcas somem quando ela passa */
+.pg-splat[data-wiped] {
+  animation: pg-wiped 260ms ease-in var(--wd, 0ms) forwards;
+}
+
+@keyframes pg-wiped {
+  to {
+    opacity: 0;
+    transform: translateY(14px) scaleY(0.6);
+  }
+}
+
+.pg-wiper {
+  position: absolute;
+  inset: 0 -3%;
+  animation: pg-wipe 720ms cubic-bezier(0.45, 0, 0.55, 1) forwards;
+  pointer-events: none;
+}
+
+@keyframes pg-wipe {
+  from {
+    transform: translateY(-4%);
+  }
+  to {
+    transform: translateY(102%);
+    opacity: 0.6;
+  }
+}
+
+.pg-wiper__blade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 14px;
+  border-radius: 7px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.3) 50%, rgba(255, 255, 255, 0) 51%),
+    linear-gradient(180deg, #7fd0ff, #1b7fd8);
+  box-shadow:
+    0 -24px 30px -10px rgba(190, 240, 255, 0.55),
+    0 4px 8px rgba(0, 30, 80, 0.4);
+}
+
+.pg-wiper__tag {
+  position: absolute;
+  left: 50%;
+  top: 18px;
+  translate: -50% 0;
+  padding: 2px 10px;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+/* ---------------- mosquinha ---------------- */
+
+.pg-fly {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  width: 72px;
+  height: 72px;
+  margin: -36px 0 0 -36px;
+  padding-top: 20px;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+  will-change: transform;
+}
+
+.pg-fly__body {
+  position: relative;
+  display: block;
+  width: 40px;
+  height: 30px;
+  scale: 1.3;
+  filter: drop-shadow(0 6px 4px rgba(0, 20, 50, 0.4));
+}
+
+.pg-fly__body svg {
+  position: relative;
+  display: block;
+}
+
+.pg-fly__wing {
+  position: absolute;
+  top: -9px;
+  width: 18px;
+  height: 13px;
+  border-radius: 50%;
+  background: rgba(215, 240, 255, 0.75);
+  box-shadow: inset 0 0 0 1px #fff;
+  transform-origin: 50% 100%;
+  animation: pg-flap 55ms linear infinite alternate;
+}
+
+.pg-fly__wing--a {
+  left: 5px;
+}
+
+.pg-fly__wing--b {
+  left: 15px;
+  animation-direction: alternate-reverse;
+}
+
+@keyframes pg-flap {
+  from {
+    transform: rotate(-24deg) scaleY(1);
+  }
+  to {
+    transform: rotate(18deg) scaleY(0.55);
+  }
+}
+
+.pg-fly__by {
+  margin-top: 2px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: rgba(4, 50, 120, 0.5);
+  color: #fff;
+  font-size: 0.64rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+/* avisos no ponto (pegou a mosca, fugiu, sem munição) */
+.pg-screen__note {
+  position: absolute;
+  translate: -50% -50%;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  animation: pg-note 2.4s var(--ease-out) forwards;
+}
+
+.pg-screen__note b {
+  padding: 4px 12px;
+  border-radius: var(--r-pill);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(225, 245, 255, 0.92));
+  box-shadow: 0 6px 16px -8px rgba(0, 30, 80, 0.7), inset 0 0 0 1px #fff;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+.pg-screen__note--swat b {
+  background: linear-gradient(180deg, #e8ffd4, #b4ee86);
+}
+
+@keyframes pg-note {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.9);
+  }
+  12%,
+  75% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+
+html[data-motion='reduced'] .pg-fly__wing,
+html[data-motion='reduced'] .pg-splat--coracao .pg-splat__img {
+  animation: none;
+}
+
+/* ================================================================== */
+/* Dock, bandeja, munição                                               */
+/* ================================================================== */
+
+.dock-btn--throw {
+  position: relative;
+  padding-left: 8px;
+  background: linear-gradient(180deg, rgba(255, 190, 170, 0.5) 0%, rgba(240, 80, 50, 0.5) 50%, rgba(200, 40, 20, 0.55) 51%, rgba(250, 100, 70, 0.5) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), inset 0 0 0 1px rgba(255, 200, 180, 0.45);
+}
+
+.dock-btn--throw[aria-pressed='true'],
+.dock-btn--throw[aria-expanded='true'] {
+  background: linear-gradient(180deg, rgba(255, 210, 190, 0.85) 0%, rgba(250, 95, 60, 0.85) 50%, rgba(210, 45, 20, 0.9) 51%, rgba(255, 110, 80, 0.85) 100%);
+}
+
+.pg-arsenal {
+  display: grid;
+  gap: 10px;
+  width: min(560px, calc(100vw - 24px));
+  padding: 12px;
+  border-radius: var(--r-lg);
+  color: var(--ink);
+  transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+}
+
+@starting-style {
+  .pg-arsenal {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+
+.pg-arsenal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pg-arsenal__head strong {
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 1rem;
+}
+
+.pg-arsenal__grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 520px) {
+  .pg-arsenal__grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.pg-arsenal__item {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-height: 74px;
+  padding: 6px 2px 5px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: linear-gradient(180deg, #ffffff 0%, #eef9ff 50%, #dcf1ff 51%, #ecf8ff 100%);
+  box-shadow: inset 0 0 0 1px rgba(90, 170, 235, 0.45), inset 0 1px 0 #fff, 0 4px 10px -7px rgba(2, 60, 140, 0.6);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-align: center;
+  line-height: 1.1;
+  touch-action: manipulation;
+  user-select: none;
+  transition: transform 140ms var(--ease-out);
+}
+
+.pg-arsenal__item:active {
+  transform: scale(0.93);
+}
+
+.pg-arsenal__item[aria-pressed='true'] {
+  background: linear-gradient(180deg, #fff3ea 0%, #ffd6c7 50%, #ffb9a2 51%, #ffd2c2 100%);
+  box-shadow: inset 0 0 0 2px #f2311d, 0 6px 14px -7px rgba(200, 40, 10, 0.7);
+}
+
+.pg-arsenal__item small {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  font-size: 0.66rem;
+  color: #b3271c;
+}
+
+.pg-arsenal__item:focus-visible,
+.pg-arsenal__stamp:focus-visible,
+.pg-aimhint__btn:focus-visible {
+  outline: 3px solid var(--aqua-glow);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pg-arsenal__item:not([aria-pressed='true']):hover {
+    transform: translateY(-2px);
+  }
+}
+
+.pg-arsenal__stamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pg-arsenal__stamp {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 2px solid #e0182e;
+  border-radius: 9px;
+  background: #fff;
+  color: #e0182e;
+  font-family: var(--font-display);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  touch-action: manipulation;
+  transition: transform 140ms var(--ease-out);
+}
+
+.pg-arsenal__stamp:active {
+  transform: scale(0.94) rotate(-3deg);
+}
+
+.pg-arsenal__stamp[aria-checked='true'] {
+  background: #e0182e;
+  color: #fff;
+}
+
+.pg-arsenal__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pg-arsenal__msg {
+  font-size: 0.8rem;
+  color: var(--ink-2);
+}
+
+/* munição: tomatinhos que enchem de baixo para cima */
+.pg-ammo {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.pg-ammo__pip {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: linear-gradient(0deg, #e4220f calc(var(--fill) * 100%), rgba(255, 255, 255, 0.45) 0);
+  box-shadow: inset 0 0 0 1px rgba(150, 20, 5, 0.45), inset 0 2px 0 rgba(255, 255, 255, 0.55);
+}
+
+/* mira armada: aviso logo acima do dock */
+.pg-aimhint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(46px + 12px + clamp(10px, 1.6vw, 22px) + 14px);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 24px);
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--r-pill);
+  transform: translateX(-50%);
+  pointer-events: auto;
+  animation: pg-card-in 260ms var(--ease-out-expo);
+}
+
+.stage:has(.stream-tabs) .pg-aimhint {
+  bottom: calc(46px + 40px + 10px + 12px + clamp(10px, 1.6vw, 22px) + 18px);
+}
+
+.pg-aimhint__text {
+  display: grid;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.pg-aimhint__text strong {
+  font-weight: 900;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pg-aimhint__text span {
+  font-size: 0.76rem;
+  color: var(--ink-on-dark-2);
+}
+
+.pg-aimhint__btn {
+  display: inline-grid;
+  place-items: center;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font: inherit;
+  font-weight: 800;
+  font-size: 0.82rem;
+  touch-action: manipulation;
+  transition: transform var(--t-press) var(--ease-out);
+}
+
+.pg-aimhint__btn:active {
+  transform: scale(0.94);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pg-aimhint__btn:hover {
+    background: rgba(255, 255, 255, 0.28);
+  }
+}
+
+@media (max-width: 560px) {
+  .pg-aimhint .pg-ammo {
+    display: none;
+  }
+}
+
+/* controles do palco ficam acima da mira (dá para clicar no dock com algo na mão) */
+.stage__chrome {
+  z-index: 4;
+}
+
+/* o aviso de mira não pode engolir o clique de quem mira embaixo dele */
+.pg-aimhint {
+  pointer-events: none;
+}
+
+.pg-aimhint__btn {
+  pointer-events: auto;
+}

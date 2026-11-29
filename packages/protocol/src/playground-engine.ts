@@ -9,7 +9,11 @@
  * intervalos já passaram de qualquer jeito.
  */
 import {
+  AMMO,
   DEFAULT_PG_SETTINGS,
+  FLY,
+  THROWABLES,
+  flyPos,
   EMPTY_PG_STATS,
   FISH_PATTERNS,
   FISH_SPECIES,
@@ -28,6 +32,7 @@ import {
   type FishPattern,
   type FishSpecies,
   type FishView,
+  type FlyView,
   type PetAccessory,
   type PetAct,
   type PetView,
@@ -41,6 +46,7 @@ import {
   type PollView,
   type SpinView,
   type StrokeView,
+  type ThrowView,
 } from './playground.ts';
 
 /** Quem está agindo, já identificado pela conexão. */
@@ -59,6 +65,8 @@ export interface PgContext {
   now: number;
   /** Todo mundo que entrou no Playground e ainda está conectado. */
   actors(): PgActor[];
+  /** Telas ao vivo agora (peerId de quem transmite). Sem isso, qualquer alvo vale. */
+  screens?(): string[];
 }
 
 /**
@@ -230,6 +238,12 @@ export class PlaygroundEngine {
   private feedWindow = { at: 0, n: 0 };
   private soundTimes: number[] = [];
   private lastVfxAt = 0;
+  /** Munição por pessoa (id público): nível e quando foi medido. */
+  private ammo = new Map<string, { lvl: number; at: number }>();
+  private throwWindow = { at: 0, n: 0 };
+  private lastWipeAt = 0;
+  private fly: FlyView | null = null;
+  private flyEndedAt = 0;
   private openStrokes = new Map<string, StrokeRec>();
   private rounds = new Map<string, number>();
 
@@ -630,6 +644,69 @@ export class PlaygroundEngine {
         return { out: [this.petDelivery()] };
       }
 
+      case 'throw': {
+        if (muted) return this.err('muted', a.k);
+        if (!s.throws || s.calm) return this.err('disabled', a.k);
+        if (!this.isScreen(ctx, a.s)) return this.err('invalid', a.k);
+        const cost = THROWABLES.find((t) => t.id === a.item)?.cost ?? 1;
+        const wait = this.spendAmmo(actor.pid, cost, now);
+        if (wait > 0) return this.err('cooldown', a.k, wait);
+        if (!this.windowOk(this.throwWindow, now, 1000, PG_ROOM_RATE.throwsPerSec)) {
+          this.refundAmmo(actor.pid, cost);
+          return this.err('busy', a.k, 1000);
+        }
+        const t: ThrowView = { id: randomId(8), item: a.item, s: a.s, x: a.x, y: a.y, from: actor.pid, by: actor.name, at: now };
+        if (a.st !== undefined) t.st = a.st;
+        c.stats.throws++;
+        this.dirtyCore = true;
+        return { out: [{ to: 'all', e: { k: 'throw', t } }] };
+      }
+
+      case 'wipe': {
+        if (muted) return this.err('muted', a.k);
+        if (!s.throws) return this.err('disabled', a.k);
+        if (!this.isScreen(ctx, a.s)) return this.err('invalid', a.k);
+        if (now - this.lastWipeAt < PG_ROOM_RATE.wipeGapMs) return this.err('busy', a.k, PG_ROOM_RATE.wipeGapMs - (now - this.lastWipeAt));
+        // quem transmite limpa a própria tela quando quiser
+        const own = actor.peer === a.s;
+        if (!own && !this.cool(actor, 'wipe', PG_COOLDOWN.wipe, now)) return this.err('cooldown', a.k, PG_COOLDOWN.wipe);
+        this.lastWipeAt = now;
+        c.stats.wipes++;
+        this.dirtyCore = true;
+        return { out: [{ to: 'all', e: { k: 'wipe', s: a.s, from: actor.pid, by: actor.name, at: now } }] };
+      }
+
+      case 'fly': {
+        if (muted) return this.err('muted', a.k);
+        if (!s.throws || s.calm) return this.err('disabled', a.k);
+        if (!this.isScreen(ctx, a.s)) return this.err('invalid', a.k);
+        if (this.fly && now < this.fly.until) return this.err('busy', a.k, this.fly.until - now);
+        const end = this.fly ? Math.min(this.fly.until, this.flyEndedAt || this.fly.until) : this.flyEndedAt;
+        if (now - end < FLY.roomGapMs) return this.err('busy', a.k, FLY.roomGapMs - (now - end));
+        if (!this.cool(actor, 'fly', PG_COOLDOWN.fly, now)) return this.err('cooldown', a.k, PG_COOLDOWN.fly);
+        this.fly = { id: randomId(8), s: a.s, seed: randomInt(1_000_000), at: now, until: now + FLY.lifeMs, from: actor.pid, by: actor.name };
+        this.flyEndedAt = 0;
+        return { out: [{ to: 'all', e: { k: 'fly', fly: this.fly } }] };
+      }
+
+      case 'swat': {
+        const f = this.fly;
+        if (!f || f.id !== a.id || now > f.until + 300) return this.err('invalid', a.k);
+        if (!this.cool(actor, 'swat', PG_COOLDOWN.swat, now)) return this.err('cooldown', a.k, PG_COOLDOWN.swat);
+        // o clique vale se a mosca passou perto dali nos últimos ~0,5 s (atraso da rede)
+        let hit = false;
+        for (let back = 0; back <= 500 && !hit; back += 50) {
+          const p = flyPos(f.seed, now - back);
+          hit = Math.hypot(p.x - a.x, p.y - a.y) <= FLY.radius;
+        }
+        if (!hit) return { out: [] };
+        this.fly = null;
+        this.flyEndedAt = now;
+        c.stats.swats++;
+        this.dirtyCore = true;
+        return { out: [{ to: 'all', e: { k: 'swat', id: f.id, s: f.s, x: a.x, y: a.y, from: actor.pid, by: actor.name } }] };
+      }
+
       case 'stats': {
         if (!this.cool(actor, 'stats', PG_COOLDOWN.stats, now)) return this.err('cooldown', a.k, PG_COOLDOWN.stats);
         const v: PgStatsView = {
@@ -732,6 +809,7 @@ export class PlaygroundEngine {
       stats: { ...c.stats },
       spin: c.spin && now - c.spin.at < PG_LIMITS.spinMs + 8000 ? c.spin : null,
       strokes: this.strokes.length,
+      fly: this.fly && now < this.fly.until ? this.fly : null,
       mutedPeers: actor.host ? present.filter((p) => c.muted.includes(p.cid)).map((p) => p.peer) : [],
     };
   }
@@ -841,6 +919,29 @@ export class PlaygroundEngine {
       pet.name = win.name;
       pet.suggestions = [];
     }
+  }
+
+  /** A tela alvo está ao vivo? (sem a lista, o transporte não sabe: aceita) */
+  private isScreen(ctx: PgContext, peer: string): boolean {
+    return ctx.screens ? ctx.screens().includes(peer) : true;
+  }
+
+  /** Gasta munição; devolve quanto falta esperar (0 = pode). */
+  private spendAmmo(pid: string, cost: number, now: number): number {
+    const cur = this.ammo.get(pid) ?? { lvl: AMMO.max, at: now };
+    const lvl = Math.min(AMMO.max, cur.lvl + (now - cur.at) / AMMO.refillMs);
+    if (lvl < cost) {
+      this.ammo.set(pid, { lvl, at: now });
+      return Math.ceil((cost - lvl) * AMMO.refillMs);
+    }
+    this.ammo.set(pid, { lvl: lvl - cost, at: now });
+    if (this.ammo.size > 2000) this.ammo.clear();
+    return 0;
+  }
+
+  private refundAmmo(pid: string, cost: number) {
+    const cur = this.ammo.get(pid);
+    if (cur) cur.lvl = Math.min(AMMO.max, cur.lvl + cost);
   }
 
   private cool(actor: PgActor, key: string, gap: number, now: number): boolean {

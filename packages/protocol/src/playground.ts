@@ -81,6 +81,50 @@ export const VFX = [
 ] as const;
 export type VfxKind = (typeof VFX)[number]['id'];
 
+/**
+ * Arremessos na tela de quem transmite. O ponto (x, y) é dado no espaço da
+ * IMAGEM (0–1000 nos dois eixos, sem as faixas pretas), então o tomate cai no
+ * mesmo lugar do jogo em qualquer tamanho de tela. `cost` sai da munição.
+ * Tudo acontece só por cima do vídeo no Alexandrus: nada chega ao computador
+ * nem ao jogo de quem transmite.
+ */
+export const THROWABLES = [
+  { id: 'tomate', name: 'Tomate', cost: 1 },
+  { id: 'ovo', name: 'Ovo', cost: 1 },
+  { id: 'torta', name: 'Torta na cara', cost: 2 },
+  { id: 'balao', name: "Balão d'água", cost: 1 },
+  { id: 'gosma', name: 'Gosma', cost: 1 },
+  { id: 'confete', name: 'Confete', cost: 1 },
+  { id: 'buque', name: 'Buquê', cost: 1 },
+  { id: 'coracao', name: 'Coração', cost: 1 },
+  { id: 'carimbo', name: 'Carimbo', cost: 1 },
+  { id: 'pedra', name: 'Pedrinha', cost: 3 },
+] as const;
+export type ThrowItem = (typeof THROWABLES)[number]['id'];
+
+/** Textos do carimbo (o índice viaja na mensagem). */
+export const STAMPS = ['GG', 'EITA!', 'LENDA', 'QUASE', 'UAU', 'VAI!', 'NOOB', 'CLUTCH'] as const;
+
+/** Munição por pessoa: enche sozinha. O servidor confere; a página só mostra. */
+export const AMMO = { max: 10, refillMs: 1400 } as const;
+
+/** Mosquinha: voa pela tela; quem acertar primeiro leva. */
+export const FLY = { lifeMs: 20_000, roomGapMs: 25_000, radius: 95 } as const;
+
+/**
+ * Onde a mosca está (espaço da imagem, 0–1000) num instante do relógio do
+ * servidor. Igual em todos os navegadores e no servidor, que usa a mesma conta
+ * para conferir quem acertou.
+ */
+export function flyPos(seed: number, ms: number): { x: number; y: number } {
+  const t = ms / 1000;
+  const a = ((seed % 997) / 997) * Math.PI * 2;
+  const b = ((seed % 557) / 557) * Math.PI * 2;
+  const x = 500 + 320 * Math.sin(t * 0.7 + a) + 100 * Math.sin(t * 2.1 + b) + 22 * Math.sin(t * 6 + a * 2);
+  const y = 480 + 250 * Math.sin(t * 1.1 + b) + 85 * Math.cos(t * 2.6 + a) + 18 * Math.sin(t * 7 + b * 2);
+  return { x: Math.min(960, Math.max(40, x)), y: Math.min(940, Math.max(60, y)) };
+}
+
 /** Espécies do aquário; `unlock` = comidas servidas na sala para liberar. */
 export const FISH_SPECIES = [
   { id: 'bolinha', name: 'Bolinha', unlock: 0 },
@@ -113,6 +157,7 @@ export const PET_ACCESSORIES = [
   { id: 'fones', name: 'Fones', stat: 'sounds', n: 25 },
   { id: 'boina', name: 'Boina de pintor', stat: 'strokes', n: 40 },
   { id: 'peixinho', name: 'Peixinho amigo', stat: 'feeds', n: 30 },
+  { id: 'tomatinho', name: 'Chapéu de tomate', stat: 'throws', n: 40 },
   { id: 'aureola', name: 'Auréola de estrelas', stat: 'stage', n: 3 },
 ] as const satisfies readonly { id: string; name: string; stat: PgStatKey | 'stage' | null; n: number }[];
 export type PetAccessory = (typeof PET_ACCESSORIES)[number]['id'];
@@ -164,6 +209,9 @@ export const PG_LIMITS = {
 
 /** Intervalos mínimos por pessoa (ms). `calm` = modo de baixa interação. */
 export const PG_COOLDOWN = {
+  wipe: 6_000,
+  fly: 40_000,
+  swat: 120,
   react: 450,
   reactCalm: 5_000,
   sound: 4_000,
@@ -186,6 +234,10 @@ export const PG_COOLDOWN = {
 
 /** Limites da sala inteira, somando todo mundo. */
 export const PG_ROOM_RATE = {
+  /** Arremessos por segundo, somando a sala. */
+  throwsPerSec: 8,
+  /** Intervalo entre rodos de pessoas diferentes. */
+  wipeGapMs: 2_500,
   /** Reações por segundo na sala. */
   reactsPerSec: 24,
   /** Sons em qualquer janela de 6 s. */
@@ -213,6 +265,8 @@ export interface PgSettings {
   clear: 'host' | 'all';
   /** Modo calmo: sem sons nem eventos visuais, reações bem espaçadas. */
   calm: boolean;
+  /** Arremessos, rodo e mosquinha na tela de quem transmite. Ausente = ligado. */
+  throws: boolean;
 }
 
 export const DEFAULT_PG_SETTINGS: PgSettings = {
@@ -224,6 +278,7 @@ export const DEFAULT_PG_SETTINGS: PgSettings = {
   polls: 'all',
   clear: 'host',
   calm: false,
+  throws: true,
 };
 
 export interface PgStats {
@@ -243,6 +298,10 @@ export interface PgStats {
   visitors: number;
   /** Maior número de pessoas ao mesmo tempo. */
   peak: number;
+  /** Coisas jogadas na tela, moscas acertadas, telas limpas com o rodo. */
+  throws: number;
+  swats: number;
+  wipes: number;
 }
 
 export const EMPTY_PG_STATS: PgStats = {
@@ -260,6 +319,9 @@ export const EMPTY_PG_STATS: PgStats = {
   pets: 0,
   visitors: 0,
   peak: 0,
+  throws: 0,
+  swats: 0,
+  wipes: 0,
 };
 
 export interface FishView {
@@ -366,6 +428,30 @@ export interface PgYou {
   best: number;
 }
 
+export interface ThrowView {
+  id: string;
+  item: ThrowItem;
+  /** Índice em STAMPS (só carimbo). */
+  st?: number;
+  /** Tela atingida (peerId de quem transmite). */
+  s: string;
+  x: number;
+  y: number;
+  from: string;
+  by: string;
+  at: number;
+}
+
+export interface FlyView {
+  id: string;
+  s: string;
+  seed: number;
+  at: number;
+  until: number;
+  from: string;
+  by: string;
+}
+
 export interface PgSnapshot {
   /** Relógio do servidor, para sincronizar peixes, mascote e roleta. */
   now: number;
@@ -381,6 +467,8 @@ export interface PgSnapshot {
   strokes: number;
   /** Só para o anfitrião: ids de quem está silenciado no Playground. */
   mutedPeers: string[];
+  /** Mosquinha voando agora (se houver). */
+  fly: FlyView | null;
 }
 
 export interface PgStatsView {
@@ -426,7 +514,15 @@ export type PgAction =
   | { k: 'pet-vote'; id: string }
   | { k: 'pet-pick'; id: string }
   | { k: 'pet-acc'; acc: PetAccessory | null }
-  | { k: 'stats' };
+  | { k: 'stats' }
+  /** Jogar algo na tela `s`, no ponto (x, y) da imagem. */
+  | { k: 'throw'; item: ThrowItem; s: string; x: number; y: number; st?: number }
+  /** Passar o rodo na tela `s` (limpa para todo mundo). */
+  | { k: 'wipe'; s: string }
+  /** Soltar uma mosquinha na tela `s`. */
+  | { k: 'fly'; s: string }
+  /** Tentar acertar a mosca no ponto (x, y). */
+  | { k: 'swat'; id: string; x: number; y: number };
 
 export type PgErrCode = 'cooldown' | 'busy' | 'disabled' | 'muted' | 'not-allowed' | 'invalid' | 'full' | 'locked';
 
@@ -451,6 +547,10 @@ export type PgEvent =
   | { k: 'asks'; items: AskView[]; changed?: { id: string; status: AskStatus; text: string; kind: AskKind; byName: string } }
   | { k: 'pet'; pet: PetView }
   | { k: 'stats'; v: PgStatsView }
+  | { k: 'throw'; t: ThrowView }
+  | { k: 'wipe'; s: string; from: string; by: string; at: number }
+  | { k: 'fly'; fly: FlyView }
+  | { k: 'swat'; id: string; s: string; x: number; y: number; from: string; by: string }
   | { k: 'err'; code: PgErrCode; act: PgAction['k']; retry?: number };
 
 /* ------------------------------------------------------------------ */
@@ -532,6 +632,7 @@ const VFX_LIST: readonly string[] = VFX.map((v) => v.id);
 const SPECIES_LIST: readonly string[] = FISH_SPECIES.map((s) => s.id);
 const PATTERN_LIST: readonly string[] = FISH_PATTERNS.map((p) => p.id);
 const ACC_LIST: readonly string[] = PET_ACCESSORIES.map((a) => a.id);
+const THROW_LIST: readonly string[] = THROWABLES.map((t) => t.id);
 const ID_RE = /^[A-Za-z0-9_-]{1,24}$/;
 const CID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const COLOR_RE = /^#[0-9a-f]{6}$/;
@@ -555,7 +656,7 @@ export function parsePgAction(raw: unknown): PgAction | null {
       if (!isObj(raw.patch)) return null;
       const p = raw.patch;
       const patch: Partial<PgSettings> = {};
-      for (const key of ['enabled', 'sounds', 'reactions', 'vfx', 'asks', 'calm'] as const) {
+      for (const key of ['enabled', 'sounds', 'reactions', 'vfx', 'asks', 'calm', 'throws'] as const) {
         if (p[key] === undefined) continue;
         if (typeof p[key] !== 'boolean') return null;
         patch[key] = p[key] as boolean;
@@ -666,6 +767,22 @@ export function parsePgAction(raw: unknown): PgAction | null {
       return raw.acc === null || oneOf(ACC_LIST, raw.acc) ? { k: 'pet-acc', acc: raw.acc as PetAccessory | null } : null;
     case 'stats':
       return { k: 'stats' };
+    case 'throw': {
+      if (!oneOf(THROW_LIST, raw.item) || typeof raw.s !== 'string' || raw.s.length > 32) return null;
+      if (!isInt(raw.x, 0, 1000) || !isInt(raw.y, 0, 1000)) return null;
+      const out: Extract<PgAction, { k: 'throw' }> = { k: 'throw', item: raw.item as ThrowItem, s: raw.s, x: raw.x, y: raw.y };
+      if (raw.item === 'carimbo') {
+        if (!isInt(raw.st, 0, STAMPS.length - 1)) return null;
+        out.st = raw.st;
+      }
+      return out;
+    }
+    case 'wipe':
+      return typeof raw.s === 'string' && raw.s.length <= 32 ? { k: 'wipe', s: raw.s } : null;
+    case 'fly':
+      return typeof raw.s === 'string' && raw.s.length <= 32 ? { k: 'fly', s: raw.s } : null;
+    case 'swat':
+      return typeof raw.id === 'string' && ID_RE.test(raw.id) && isInt(raw.x, 0, 1000) && isInt(raw.y, 0, 1000) ? { k: 'swat', id: raw.id, x: raw.x, y: raw.y } : null;
     default:
       return null;
   }

@@ -78,6 +78,9 @@ export default function RoomStats() {
     { glyph: 'apple', label: 'Comidas no aquário', v: st.feeds },
     { glyph: 'stage', label: 'Desafios e sugestões', v: st.asks },
     { glyph: 'bolt', label: 'Eventos visuais', v: st.vfx },
+    { glyph: 'flag', label: 'Arremessos na tela', v: st.throws ?? 0 },
+    { glyph: 'crown', label: 'Moscas pegas', v: st.swats ?? 0 },
+    { glyph: 'eraser', label: 'Rodos passados', v: st.wipes ?? 0 },
   ];
 
   return (

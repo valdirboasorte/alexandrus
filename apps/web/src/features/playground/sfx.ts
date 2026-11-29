@@ -860,7 +860,29 @@ const RECIPES: Record<SoundId, (t0: number, out: AudioNode) => number> = {
 /* Sons de interface (locais, dos minijogos)                            */
 /* ------------------------------------------------------------------ */
 
-export type UiSound = 'bubble' | 'bubble-gold' | 'bubble-rare' | 'bubble-giant' | 'combo' | 'tick' | 'win' | 'splash' | 'chirp' | 'whoosh-soft' | 'blip';
+export type UiSound =
+  | 'bubble'
+  | 'bubble-gold'
+  | 'bubble-rare'
+  | 'bubble-giant'
+  | 'combo'
+  | 'tick'
+  | 'win'
+  | 'splash'
+  | 'chirp'
+  | 'whoosh-soft'
+  | 'blip'
+  // arremessos na tela
+  | 'splat'
+  | 'egg'
+  | 'pie'
+  | 'crack'
+  | 'squeegee'
+  | 'buzz'
+  | 'swat'
+  | 'stamp'
+  | 'pop-confetti'
+  | 'throw';
 
 function bubblePop(t: number, f: number, vol: number, dest: AudioNode): void {
   const o = tone('sine', f, t, 0.11, vol, dest, 0.002);
@@ -956,6 +978,135 @@ const UI: Record<UiSound, (t0: number, out: AudioNode, p: number) => number> = {
   blip: (t, out, p) => {
     tone('square', 880 * p, t, 0.05, 0.12, filter('lowpass', 4000, 0.7, out), 0.002);
     return 0.08;
+  },
+
+  /* ---- arremessos ---- */
+
+  // "fffp": o objeto saindo da mão, curto e baixo
+  throw: (t, out, p) => {
+    const g = gain(0, out);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.16, t + 0.05);
+    g.gain.linearRampToValueAtTime(0, t + 0.22);
+    const bp = filter('bandpass', 700 * p, 1.4, g);
+    bp.frequency.setValueAtTime(1400 * p, t);
+    bp.frequency.exponentialRampToValueAtTime(500 * p, t + 0.22);
+    noise('pink', t, 0.24, bp);
+    return 0.24;
+  },
+
+  // tomate: baque molhado (ruído grave filtrado) + estalo
+  splat: (t, out, p) => {
+    const g = gain(0, out);
+    env(g.gain, t, 0.002, 0.7, 0.18);
+    const lp = filter('lowpass', 1800 * p, 0.9, g);
+    lp.frequency.setValueAtTime(2600 * p, t);
+    lp.frequency.exponentialRampToValueAtTime(380 * p, t + 0.16);
+    noise('white', t, 0.2, lp);
+    const o = tone('sine', 190 * p, t, 0.09, 0.5, out, 0.002);
+    slide(o.frequency, t, 190 * p, 70 * p, 0.08);
+    // gotinhas
+    for (let i = 0; i < 3; i++) {
+      const d = t + 0.06 + i * rnd(0.03, 0.06);
+      const b = tone('sine', rnd(900, 1500) * p, d, 0.03, 0.06, out, 0.001);
+      slide(b.frequency, d, rnd(900, 1500) * p, rnd(500, 700) * p, 0.025);
+    }
+    return 0.26;
+  },
+
+  // ovo: estalo seco de casca + splat menor
+  egg: (t, out, p) => {
+    for (let i = 0; i < 3; i++) {
+      const d = t + i * 0.012;
+      const g = gain(0, out);
+      env(g.gain, d, 0.0008, 0.45, 0.02);
+      noise('white', d, 0.025, filter('highpass', 2500 * p, 0.8, g));
+    }
+    const g2 = gain(0, out);
+    env(g2.gain, t + 0.03, 0.003, 0.45, 0.14);
+    noise('white', t + 0.03, 0.16, filter('lowpass', 1200 * p, 0.8, g2));
+    return 0.2;
+  },
+
+  // torta: "plof" fofo e grave
+  pie: (t, out, p) => {
+    const o = tone('sine', 140 * p, t, 0.16, 0.6, out, 0.003);
+    slide(o.frequency, t, 140 * p, 55 * p, 0.14);
+    const g = gain(0, out);
+    env(g.gain, t, 0.004, 0.5, 0.22);
+    noise('pink', t, 0.24, filter('lowpass', 900 * p, 0.7, g));
+    return 0.26;
+  },
+
+  // pedrinha no vidro: impacto + trinca (estalos agudos se espalhando)
+  crack: (t, out, p) => {
+    const o = tone('triangle', 2400 * p, t, 0.05, 0.35, out, 0.0008);
+    slide(o.frequency, t, 2400 * p, 900 * p, 0.04);
+    for (let i = 0; i < 9; i++) {
+      const d = t + 0.01 + i * rnd(0.012, 0.03);
+      const g = gain(0, out);
+      env(g.gain, d, 0.0005, rnd(0.15, 0.35), rnd(0.01, 0.03));
+      noise('white', d, 0.035, filter('bandpass', rnd(3000, 7000) * p, 3, g));
+    }
+    bell(t + 0.02, 3400 * p, 0.08, 0.5, out);
+    return 0.45;
+  },
+
+  // rodo no vidro: rangido que desce de tom
+  squeegee: (t, out, p) => {
+    const g = gain(0, out);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.14, t + 0.05);
+    g.gain.setValueAtTime(0.14, t + 0.5);
+    g.gain.linearRampToValueAtTime(0, t + 0.62);
+    const o = osc('sawtooth', 620 * p, t, 0.62, filter('bandpass', 1200 * p, 4, g));
+    slide(o.frequency, t, 620 * p, 380 * p, 0.6);
+    lfo(o.frequency, 28, 40, t, 0.62);
+    return 0.65;
+  },
+
+  // mosquinha: zumbido curto (ao aparecer)
+  buzz: (t, out, p) => {
+    const g = gain(0, out);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.09, t + 0.08);
+    g.gain.setValueAtTime(0.09, t + 0.7);
+    g.gain.linearRampToValueAtTime(0, t + 0.9);
+    const o = osc('sawtooth', 210 * p, t, 0.9, filter('bandpass', 900 * p, 2.5, g));
+    lfo(o.frequency, 9, 30, t, 0.9);
+    return 0.92;
+  },
+
+  // tapa: estalo + "pof"
+  swat: (t, out, p) => {
+    const g = gain(0, out);
+    env(g.gain, t, 0.0008, 0.8, 0.06);
+    noise('white', t, 0.07, filter('bandpass', 1800 * p, 0.9, g));
+    const o = tone('sine', 300 * p, t, 0.08, 0.4, out, 0.001);
+    slide(o.frequency, t, 300 * p, 90 * p, 0.07);
+    return 0.12;
+  },
+
+  // carimbo: batida seca de madeira
+  stamp: (t, out, p) => {
+    const o = tone('sine', 260 * p, t, 0.07, 0.6, out, 0.001);
+    slide(o.frequency, t, 260 * p, 120 * p, 0.05);
+    const g = gain(0, out);
+    env(g.gain, t, 0.0008, 0.5, 0.03);
+    noise('white', t, 0.04, filter('bandpass', 1200 * p, 1.2, g));
+    return 0.1;
+  },
+
+  // confete: estouro de lança-confete + chuvisco
+  'pop-confetti': (t, out, p) => {
+    const g = gain(0, out);
+    env(g.gain, t, 0.001, 0.6, 0.05);
+    noise('white', t, 0.06, filter('bandpass', 1600 * p, 1, g));
+    for (let i = 0; i < 7; i++) {
+      const d = t + 0.05 + i * rnd(0.02, 0.05);
+      tone('sine', rnd(2500, 4200) * p, d, 0.02, 0.05, out, 0.001);
+    }
+    return 0.35;
   },
 };
 

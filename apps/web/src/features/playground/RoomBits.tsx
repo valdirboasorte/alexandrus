@@ -1,6 +1,8 @@
 import { Icon } from '../../components/ui/Icon.tsx';
 import { Orb } from './art.tsx';
 import { usePg } from './hooks.ts';
+import { setArsenal, useArsenal } from './arsenal.ts';
+import { ThrowIcon } from './throwArt.tsx';
 import type { PlaygroundStore } from './store.ts';
 
 /*
@@ -21,9 +23,13 @@ interface DockProps {
   onToggle: () => void;
   tray: boolean;
   onTray: (open: boolean) => void;
+  /** Há alguma tela ao vivo para acertar. */
+  hasScreen: boolean;
 }
 
-export function PgDockButtons({ store, isHost, open, onToggle, tray, onTray }: DockProps) {
+export function PgDockButtons({ store, isHost, open, onToggle, tray, onTray, hasScreen }: DockProps) {
+  const arsenal = useArsenal();
+  const throwsOn = usePg(store, (s) => !!s.snap && s.snap.settings.enabled && s.snap.settings.throws && !s.snap.settings.calm);
   const visible = usePgVisible(store, isHost);
   const ready = usePg(store, (s) => s.status === 'ready');
   const reactionsOn = usePg(store, (s) => !!s.snap?.settings.enabled && !!s.snap?.settings.reactions);
@@ -31,6 +37,23 @@ export function PgDockButtons({ store, isHost, open, onToggle, tray, onTray }: D
   if (!visible) return null;
   return (
     <>
+      {ready && throwsOn && hasScreen && (
+        <button
+          type="button"
+          className="dock-btn dock-btn--labelled dock-btn--throw"
+          data-arsenal-toggle
+          aria-expanded={arsenal.open}
+          aria-pressed={arsenal.item !== null}
+          title="Jogar coisas na tela de quem transmite (só aqui no Alexandrus)"
+          onClick={() => {
+            onTray(false);
+            setArsenal({ open: !arsenal.open });
+          }}
+        >
+          <ThrowIcon item={arsenal.item ?? 'tomate'} size={26} />
+          <span>Arremessar</span>
+        </button>
+      )}
       {ready && reactionsOn && (
         <span className="pg-react-wrap">
           <button
@@ -40,7 +63,10 @@ export function PgDockButtons({ store, isHost, open, onToggle, tray, onTray }: D
             aria-expanded={tray}
             aria-label="Reagir"
             title="Reagir"
-            onClick={() => onTray(!tray)}
+            onClick={() => {
+              setArsenal({ open: false });
+              onTray(!tray);
+            }}
           >
             <Icon name="heart" />
           </button>

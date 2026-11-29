@@ -203,8 +203,32 @@ Decisões:
   máximo 60 quadros (aquário 30), pausados com a aba escondida ou fora da tela;
   só transform/opacity animam; teto de partículas e de reações simultâneas.
 
-Testes: `apps/server/test/playground.test.ts` (motor e WebSocket) e
-`apps/web/e2e/playground.e2e.mjs` (três navegadores reais com transmissão ao vivo).
+### Arremessos na tela
+
+Quem assiste joga coisas **na tela de quem transmite** (tomate, ovo, torta,
+balão d'água, gosma, confete, buquê, coração, carimbo, pedrinha que trinca o
+vidro), passa o rodo para limpar e solta uma mosquinha que todos tentam acertar.
+
+- **Mesmo ponto para todos.** O clique vira coordenada 0–1000 sobre a *imagem*
+  (sem as faixas do `object-fit: contain`); cada navegador mede onde a imagem
+  está no seu vídeo (`ScreenFx`), então o tomate cai no mesmo lugar do jogo em
+  qualquer tamanho de janela.
+- **Só no Alexandrus.** Tudo é desenhado por cima do vídeo em cada página; nada
+  chega ao computador nem ao jogo de quem transmite.
+- **Servidor confere.** Munição por pessoa (10, recarrega 1 a cada 1,4 s), no
+  máximo 8 arremessos por segundo na sala, alvo precisa ser uma tela ao vivo, o
+  anfitrião desliga em Ajustes (o modo calmo também). A mosca voa por uma função
+  do relógio do servidor (`flyPos`, igual nos dois lados) e o tapa é conferido
+  contra o trajeto dos últimos 0,5 s.
+- **Leve.** Cada mancha é desenhada uma vez fora da página e vira uma imagem (um
+  único nó na tela). Ela só anima ao entrar, ao pingar e ao sumir; movimentos
+  longos vão pela Web Animations API em px (GPU). Na prévia de quem transmite
+  tudo aparece em versão leve, para não disputar máquina com o codificador.
+
+Testes: `apps/server/test/playground.test.ts` (motor e WebSocket),
+`apps/web/e2e/playground.e2e.mjs` (três navegadores reais com transmissão ao vivo)
+e `apps/web/e2e/arremessos.e2e.mjs` (arremessos, rodo e mosca, com janelas de
+tamanhos diferentes).
 
 ## Implantação
 

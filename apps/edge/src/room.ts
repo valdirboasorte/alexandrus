@@ -367,6 +367,7 @@ export class Room extends DurableObject<Env> {
         const actor = this.pgActor(p.a);
         return actor ? [actor] : [];
       }),
+      screens: () => this.peers(without).flatMap((p) => (p.a.stream?.live ? [p.a.id] : [])),
     };
   }
 

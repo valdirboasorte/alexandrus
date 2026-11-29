@@ -20,6 +20,7 @@ import type { PlaceId } from '../playground/context.ts';
 import { PlaygroundPanel } from '../playground/PlaygroundPanel.tsx';
 import { PgDockButtons } from '../playground/RoomBits.tsx';
 import { RoomFx } from '../playground/RoomFx.tsx';
+import { ScreenFx } from '../playground/ScreenFx.tsx';
 
 /*
  * O palco da sala, igual para todo mundo. Cada pessoa pode ter uma tela ao
@@ -90,6 +91,8 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
 
   const others = streams.filter((x) => x.peerId !== me);
   const grid = layout === 'grid' && streams.length > 1;
+  // a minha transmissão capta o som desta aba? (efeitos do Playground ficam mudos aqui)
+  const leak = s.live ? radioWouldLeak(s.live.route, s.live.audioProcess) : false;
   const focusId = pickFocus(streams, chosen, me);
   const focused = streams.find((x) => x.peerId === focusId) ?? null;
   const focusIsMe = focusId !== null && focusId === me;
@@ -178,6 +181,7 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
                   {v?.media === 'failed' ? 'Sem conexão, tentando de novo' : 'Conectando…'}
                 </span>
               )}
+              {s.pg && <ScreenFx store={s.pg} screen={st.peerId} leak={leak} own={mine} />}
               <figcaption className="stage-tile__bar glass glass--deep">
                 <Avatar name={st.name} />
                 <span className="stage-tile__name">
@@ -465,7 +469,8 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
   const closePg = useCallback(() => setPgOpen(false), []);
   const closeTray = useCallback(() => setTray(false), []);
   const openPoll = useCallback(() => openPg('poll'), [openPg]);
-  const leak = live ? radioWouldLeak(live.route, live.audioProcess) : false;
+  // rodo e mosquinha vão para a tela em foco (no lado a lado, a que toca o som)
+  const throwTarget = grid ? (streams.find((x) => x.peerId === audioId) ?? streams[0]) : focused;
   const pgEnv = useMemo(
     () => (s.pg ? { store: s.pg, isHost, myName: s.myName, people: s.people, room, leak } : null),
     [s.pg, isHost, s.myName, s.people, room, leak],
@@ -524,7 +529,7 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
       {live && <DockButton icon="sliders" label="Qualidade" onClick={() => togglePanel('quality')} expanded={panel === 'quality'} />}
       {s.pg && (
         <>
-          <PgDockButtons store={s.pg} isHost={isHost} open={pgOpen} onToggle={() => setPgOpen((o) => !o)} tray={tray} onTray={setTray} />
+          <PgDockButtons store={s.pg} isHost={isHost} open={pgOpen} onToggle={() => setPgOpen((o) => !o)} tray={tray} onTray={setTray} hasScreen={anyLive} />
           <DockDivider />
         </>
       )}
@@ -566,7 +571,24 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
         }
         panel={panelNode}
         dock={dock}
-        fx={s.pg ? <RoomFx store={s.pg} leak={leak} wheelOpen={pgOpen && pgPlace === 'wheel'} pollChip={!(pgOpen && pgPlace === 'poll')} onPoll={openPoll} tray={tray} onTrayClose={closeTray} /> : null}
+        fx={
+          s.pg ? (
+            <>
+              {!grid && focused && <ScreenFx key={focused.peerId} store={s.pg} screen={focused.peerId} leak={leak} own={focusIsMe} />}
+              <RoomFx
+                store={s.pg}
+                leak={leak}
+                wheelOpen={pgOpen && pgPlace === 'wheel'}
+                pollChip={!(pgOpen && pgPlace === 'poll')}
+                onPoll={openPoll}
+                tray={tray}
+                onTrayClose={closeTray}
+                screen={throwTarget?.peerId ?? null}
+                screenName={throwTarget ? (throwTarget.peerId === me ? 'você' : throwTarget.name) : ''}
+              />
+            </>
+          ) : null
+        }
       />
 
       {pgOpen && pgEnv && <PlaygroundPanel env={pgEnv} place={pgPlace} onPlace={setPgPlace} onClose={closePg} />}

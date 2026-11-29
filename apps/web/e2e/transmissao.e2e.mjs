@@ -146,6 +146,12 @@ try {
   await host.getByRole('button', { name: 'Iniciar compartilhamento' }).click();
   await host.waitForSelector('.stage', { timeout: 15000 });
   log('anfitrião ao vivo:', (await host.locator('.stage-chip__text').first().innerText()).replace(/\s+/g, ' '));
+  // medidor do som que sai: com o tom tocando, as barrinhas acendem
+  await host.mouse.move(400, 400);
+  await host.waitForTimeout(1500);
+  const lit = await host.locator('.audio-meter__bar[data-on]').count();
+  log('barrinhas do medidor acesas:', lit);
+  if (!usePonte && lit === 0) fail('medidor de som não acendeu com som saindo');
 
   /* ---------------- espectador ---------------- */
   const viewCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });

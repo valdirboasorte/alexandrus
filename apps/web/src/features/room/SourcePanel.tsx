@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AeroButton } from '../../components/ui/AeroButton.tsx';
 import { Icon } from '../../components/ui/Icon.tsx';
 import { AeroToggle, Note, Segmented } from '../../components/ui/controls.tsx';
-import { QUALITY_BITRATE, withContent, type CaptureSettings, type SourceChoice } from '../../lib/capture.ts';
+import {
+  QUALITY_BITRATE,
+  REMOTE_PLAY_PROFILES,
+  withContent,
+  type CaptureSettings,
+  type RemotePlayProfile,
+  type SourceChoice,
+} from '../../lib/capture.ts';
 import { probePonte, type PonteClient, type PonteStatus } from '../../lib/ponte.ts';
 import { PonteSessions } from './PonteSessions.tsx';
 import { PonteSetup } from './PonteSetup.tsx';
@@ -13,6 +20,7 @@ import type { AudioRequest } from './useRoomSession.ts';
 const SOURCES: { id: SourceChoice; title: string; desc: string }[] = [
   { id: 'browser', title: 'Aba do navegador', desc: 'Jogos, vídeos e sites, com o som só da aba' },
   { id: 'app', title: 'Jogo ou aplicativo', desc: 'A janela de um programa, com o som só dele' },
+  { id: 'remoteplay', title: 'PS Remote Play', desc: 'O jogo do console no PC, com o som só do Remote Play e leve para não travar' },
   { id: 'monitor', title: 'Tela inteira', desc: 'Tudo o que aparece no monitor' },
 ];
 
@@ -22,6 +30,13 @@ const PONTE_POLL_MS = 2500;
 type MonitorAudio = 'ponte-app' | 'ponte-exclude' | 'system';
 /** Som de um app: pelo navegador ("Compartilhar também o áudio do app", Chrome/Edge 141+) ou pela Ponte. */
 type AppAudio = 'browser' | 'ponte';
+/**
+ * Som do PS Remote Play. O navegador nem sempre entrega o som dessa janela,
+ * e o "sistema inteiro" leva o Discord junto. Pela Ponte vai só o processo do
+ * Remote Play; se ele tocar o som por outro processo, "tudo menos o Discord".
+ */
+type RpAudio = 'remoteplay' | 'sem-discord' | 'browser';
+const REMOTE_PLAY_EXE = /^remoteplay(\.exe)?$/i;
 
 interface Props {
   ponte: PonteClient;
@@ -49,10 +64,21 @@ export function SourcePanel(p: Props) {
   const [app, setApp] = useState<{ pid: number; name: string } | null>(null);
   const [excluded, setExcluded] = useState<{ pid: number; name: string } | null>(null);
   const [systemOk, setSystemOk] = useState(false);
+  const [rpAudio, setRpAudio] = useState<RpAudio>(p.windows ? 'remoteplay' : 'browser');
+  const [rpProfile, setRpProfile] = useState<RemotePlayProfile>('liso');
+  /** Ajustes de antes de escolher o Remote Play (voltam se trocar de fonte). */
+  const beforeRp = useRef<CaptureSettings | null>(null);
+  // sem Windows não há Ponte: o som só pode vir do navegador
+  useEffect(() => {
+    if (!p.windows) setRpAudio('browser');
+  }, [p.windows]);
 
   const ponteReady = p.ponteStatus === 'ready';
   const needsPonte =
-    p.audioEnabled && ((choice === 'app' && appAudio === 'ponte') || (choice === 'monitor' && monitorAudio !== 'system'));
+    p.audioEnabled &&
+    ((choice === 'app' && appAudio === 'ponte') || (choice === 'monitor' && monitorAudio !== 'system') || (choice === 'remoteplay' && rpAudio !== 'browser'));
+  /** A lista da Ponte está escolhendo quem fica de fora (e não de quem vem o som). */
+  const excludeMode = (choice === 'monitor' && monitorAudio === 'ponte-exclude') || (choice === 'remoteplay' && rpAudio === 'sem-discord');
 
   // Enquanto uma opção que usa a Ponte está escolhida, procura por ela sozinha
   // (GET /status, sem abrir WebSocket) e conecta assim que ela aparece.
@@ -81,6 +107,24 @@ export function SourcePanel(p: Props) {
 
   const pick = (next: () => void) => next();
 
+  /** Escolhe a fonte; o Remote Play traz os próprios ajustes leves e devolve os anteriores ao sair. */
+  const choose = (next: SourceChoice) => {
+    if (next === choice) return;
+    if (next === 'remoteplay') {
+      beforeRp.current = p.settings;
+      p.onSettings(REMOTE_PLAY_PROFILES[rpProfile].settings);
+    } else if (choice === 'remoteplay' && beforeRp.current) {
+      p.onSettings(beforeRp.current);
+      beforeRp.current = null;
+    }
+    setChoice(next);
+  };
+
+  const chooseProfile = (prof: RemotePlayProfile) => {
+    setRpProfile(prof);
+    p.onSettings(REMOTE_PLAY_PROFILES[prof].settings);
+  };
+
   const onPickApp = useCallback((pid: number, name: string) => setApp({ pid, name }), []);
   const onPickExcluded = useCallback((pid: number, name: string) => setExcluded({ pid, name }), []);
 
@@ -94,6 +138,12 @@ export function SourcePanel(p: Props) {
         return app && ponteReady ? { kind: 'ponte', pid: app.pid, name: app.name, mode: 'include' } : { kind: 'none' };
       case 'window':
         return { kind: 'browser' };
+      case 'remoteplay':
+        // nunca o sistema inteiro: levaria o Discord
+        if (rpAudio === 'browser') return { kind: 'browser' };
+        if (rpAudio === 'sem-discord')
+          return excluded && ponteReady ? { kind: 'ponte', pid: excluded.pid, name: excluded.name, mode: 'exclude' } : { kind: 'none' };
+        return app && ponteReady ? { kind: 'ponte', pid: app.pid, name: app.name, mode: 'include' } : { kind: 'none' };
       case 'monitor':
         if (monitorAudio === 'system') return systemOk ? { kind: 'system' } : { kind: 'none' };
         if (monitorAudio === 'ponte-exclude')
@@ -118,7 +168,7 @@ export function SourcePanel(p: Props) {
               role="radio"
               aria-checked={choice === s.id}
               className="source-tile"
-              onClick={() => pick(() => setChoice(s.id))}
+              onClick={() => choose(s.id)}
             >
               <SourceGlyph kind={s.id} />
               <span className="source-tile__title">{s.title}</span>
@@ -128,7 +178,24 @@ export function SourcePanel(p: Props) {
         </div>
       </fieldset>
 
-      <fieldset className="source-panel__group">
+      {choice === 'remoteplay' && (
+        <fieldset className="source-panel__group">
+          <legend className="source-panel__legend">Peso da transmissão</legend>
+          <Segmented
+            label="Peso da transmissão"
+            value={rpProfile}
+            onChange={chooseProfile}
+            options={(Object.keys(REMOTE_PLAY_PROFILES) as RemotePlayProfile[]).map((k) => ({ value: k, label: REMOTE_PLAY_PROFILES[k].label }))}
+          />
+          <p className="source-panel__content-hint">{REMOTE_PLAY_PROFILES[rpProfile].hint} O total é dividido entre quem assiste.</p>
+          <Note tone="info" icon="gamepad">
+            Se o Remote Play ainda travar: ligue o console e o PC no cabo de rede e, no app do Remote Play, ponha a qualidade de vídeo em Padrão. A Sony recomenda
+            15 Mbps livres só para ele.
+          </Note>
+        </fieldset>
+      )}
+
+      <fieldset className="source-panel__group" hidden={choice === 'remoteplay'}>
         <legend className="source-panel__legend">O que vai passar</legend>
         <Segmented label="O que vai passar" value={p.settings.content} onChange={(v) => p.onSettings(withContent(p.settings, v))} options={CONTENT_OPTIONS} />
         <p className="source-panel__content-hint">{CONTENT_HINT[p.settings.content]}</p>
@@ -188,6 +255,35 @@ export function SourcePanel(p: Props) {
           </p>
         )}
 
+        {p.audioEnabled && choice === 'remoteplay' && (
+          <div className="audio-options">
+            <Segmented
+              label="Som do Remote Play"
+              value={rpAudio}
+              onChange={(v) => setRpAudio(v)}
+              options={[
+                { value: 'remoteplay', label: 'Só o Remote Play', disabled: !p.windows },
+                { value: 'sem-discord', label: 'Tudo menos o Discord', disabled: !p.windows },
+                { value: 'browser', label: 'Pelo navegador' },
+              ]}
+            />
+            {rpAudio === 'remoteplay' && (
+              <p className="audio-options__hint">Pela Alexandrus Ponte, vai só o som do processo do Remote Play. O Discord e o resto ficam de fora.</p>
+            )}
+            {rpAudio === 'sem-discord' && (
+              <p className="audio-options__hint">
+                Para quando o Remote Play toca o som por outro processo: vai o som de todos os programas, menos o Discord. Feche músicas e vídeos antes.
+              </p>
+            )}
+            {rpAudio === 'browser' && (
+              <Note tone="warn" icon="window">
+                No seletor do navegador, vá em <strong>Janela</strong>, escolha <strong>PS Remote Play</strong> e deixe ligado{' '}
+                <strong>“Compartilhar também o áudio do app”</strong>. Alguns PCs não entregam o som dessa janela; se sair mudo, use a Ponte.
+              </Note>
+            )}
+          </div>
+        )}
+
         {p.audioEnabled && choice === 'monitor' && (
           <div className="audio-options">
             <Segmented
@@ -223,15 +319,22 @@ export function SourcePanel(p: Props) {
 
         {needsPonte && ponteReady && (
           <div className="ponte-pick">
-            <p className="ponte-pick__title">
-              {choice === 'monitor' && monitorAudio === 'ponte-exclude' ? 'Qual programa fica de fora?' : 'De qual programa vem o som?'}
-            </p>
+            <p className="ponte-pick__title">{excludeMode ? 'Qual programa fica de fora?' : 'De qual programa vem o som?'}</p>
             <PonteSessions
               ponte={p.ponte}
-              mode={choice === 'monitor' && monitorAudio === 'ponte-exclude' ? 'exclude' : 'include'}
-              value={(choice === 'monitor' && monitorAudio === 'ponte-exclude' ? excluded : app)?.pid ?? null}
-              onChange={choice === 'monitor' && monitorAudio === 'ponte-exclude' ? onPickExcluded : onPickApp}
+              mode={excludeMode ? 'exclude' : 'include'}
+              value={(excludeMode ? excluded : app)?.pid ?? null}
+              onChange={excludeMode ? onPickExcluded : onPickApp}
+              prefer={choice === 'remoteplay' ? REMOTE_PLAY_EXE : undefined}
             />
+            {choice === 'remoteplay' && rpAudio === 'remoteplay' && !(app && REMOTE_PLAY_EXE.test(app.name)) && (
+              <p className="audio-options__hint">
+                O RemotePlay.exe aparece aqui quando o jogo está tocando som (a lista atualiza sozinha). Não apareceu?{' '}
+                <button type="button" className="link-btn" onClick={() => setRpAudio('sem-discord')}>
+                  Usar “Tudo menos o Discord”
+                </button>
+              </p>
+            )}
           </div>
         )}
       </fieldset>
@@ -257,7 +360,9 @@ export function SourcePanel(p: Props) {
         {p.busy ? 'Abrindo o seletor…' : p.submitLabel}
       </AeroButton>
       <p className="source-panel__foot">
-        O navegador vai pedir para você escolher {choice === 'monitor' ? 'o monitor' : choice === 'browser' ? 'a aba' : 'a janela do jogo'}. Seu microfone não é usado.
+        {choice === 'remoteplay'
+          ? 'O navegador vai pedir uma janela: escolha “PS Remote Play”. Seu microfone não é usado.'
+          : `O navegador vai pedir para você escolher ${choice === 'monitor' ? 'o monitor' : choice === 'browser' ? 'a aba' : 'a janela do jogo'}. Seu microfone não é usado.`}
       </p>
     </div>
   );

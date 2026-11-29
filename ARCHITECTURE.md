@@ -72,6 +72,19 @@ capturar a saída inteira do Windows** (que contém a call do Discord).
 | Tela inteira (navegador) | monitor | som do **sistema inteiro** | **Não** — inclui a call | Chrome/Edge; o Alexandrus avisa e deixa desligado por padrão |
 | Jogo/app com a Ponte | janela ou monitor (navegador) | som **de um processo** (WASAPI process loopback) | **Sim** | Windows 10 2004+ / 11 e a Ponte aberta |
 | Tudo menos o Discord (Ponte) | qualquer | sistema inteiro **exceto** a árvore de processos escolhida | Sim | Windows 10 2004+ / 11 e a Ponte aberta |
+| PS Remote Play | janela do Remote Play | só o processo `RemotePlay.exe` (Ponte, escolhido sozinho); plano B "tudo menos o Discord"; sem Ponte, o som da janela pelo navegador | Sim (nunca usa o sistema inteiro) | Ponte para o som garantido |
+
+### PS Remote Play sem travar
+
+O Remote Play precisa de internet folgada (a Sony recomenda 15 Mbps livres) e
+de processador para decodificar o jogo. Como a malha manda uma cópia para cada
+espectador, a fonte "PS Remote Play" usa perfis leves (720p; 30 ou 60 FPS) e um
+**teto total de envio** (`CaptureSettings.budget` → `SenderLimits.totalBudget`):
+cada espectador conectado recebe no máximo total ÷ espectadores, redividido
+quando alguém entra ou sai. O Chrome não informa o título da janela capturada
+(o rótulo é `window:<id>:<n>`), então o site não confere se a janela escolhida é
+mesmo o Remote Play: a interface só orienta. Quem transmite vê um medidor do som
+que está saindo e um aviso se a fonte ficar muda por 15 s.
 
 Regras que o Alexandrus segue:
 

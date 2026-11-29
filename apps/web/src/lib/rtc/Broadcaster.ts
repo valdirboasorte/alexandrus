@@ -28,6 +28,8 @@ export interface SenderLimits {
   content: ContentKind;
   /** Ajuste automático pela conexão de cada espectador. */
   auto: boolean;
+  /** Teto do envio somando todos os espectadores (bps). Ausente = sem teto total. */
+  totalBudget?: number;
 }
 
 export interface WatcherConnection {
@@ -114,9 +116,23 @@ export class Broadcaster {
     return steps[this.limits.auto ? Math.min(p.adapt.level, steps.length - 1) : 0];
   }
 
+  /** Parte do teto total que cabe a cada espectador conectado. */
+  private budgetShare(): number {
+    const total = this.limits.totalBudget;
+    if (!total) return Infinity;
+    const n = [...this.peers.values()].filter((p) => p.pc.connectionState === 'connected').length;
+    return Math.max(400_000, Math.round(total / Math.max(1, n)));
+  }
+
+  /** Entrou ou saiu alguém: com teto total, a parte de cada um muda. */
+  private rebalance() {
+    if (!this.limits.totalBudget) return;
+    for (const p of this.peers.values()) if (p.pc.connectionState === 'connected') void this.applyPeer(p);
+  }
+
   private async applyPeer(p: Peer) {
     const s = this.stepFor(p);
-    const opts = { maxBitrate: s.bps, maxFramerate: s.fps, content: this.limits.content, scale: s.scale };
+    const opts = { maxBitrate: Math.min(s.bps, this.budgetShare()), maxFramerate: s.fps, content: this.limits.content, scale: s.scale };
     if (!(await applySenderLimits(p.video.sender, opts))) {
       // outra chamada estava no meio: tenta de novo logo depois
       await new Promise((r) => setTimeout(r, 300));
@@ -169,8 +185,10 @@ export class Broadcaster {
       this.onChange();
       if (pc.connectionState === 'connected') {
         if (!peer.connectedAt) peer.connectedAt = Date.now();
-        void this.applyPeer(peer);
         void applyAudioSenderLimits(audio.sender);
+        // aplica a este e redivide o teto total entre todos (inclui este)
+        if (this.limits.totalBudget) this.rebalance();
+        else void this.applyPeer(peer);
       }
     };
 
@@ -192,6 +210,7 @@ export class Broadcaster {
     p.pc.onconnectionstatechange = null;
     p.pc.close();
     this.peers.delete(id);
+    this.rebalance();
     if (notify) this.onChange();
   }
 

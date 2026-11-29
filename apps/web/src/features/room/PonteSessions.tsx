@@ -8,10 +8,12 @@ interface Props {
   mode: 'include' | 'exclude';
   value: number | null;
   onChange: (pid: number, name: string) => void;
+  /** Modo "só um app": escolhe sozinho o primeiro programa cujo nome bate (ex.: RemotePlay.exe). */
+  prefer?: RegExp;
 }
 
 /** Lista real dos programas com sessão de áudio no Windows, vinda da Ponte. */
-export function PonteSessions({ ponte, mode, value, onChange }: Props) {
+export function PonteSessions({ ponte, mode, value, onChange, prefer }: Props) {
   const [items, setItems] = useState<PonteAudioSession[] | null>(null);
 
   useEffect(() => {
@@ -27,6 +29,13 @@ export function PonteSessions({ ponte, mode, value, onChange }: Props) {
       window.clearInterval(id);
     };
   }, [ponte]);
+
+  // Modo "só um app" com preferência: pega sozinho (ex.: o PS Remote Play).
+  useEffect(() => {
+    if (mode !== 'include' || !prefer || !items) return;
+    const hit = items.find((s) => prefer.test(s.name));
+    if (hit && hit.pid !== value) onChange(hit.pid, hit.name);
+  }, [mode, prefer, value, items, onChange]);
 
   // Modo "tudo menos": sugere o app de voz automaticamente.
   useEffect(() => {

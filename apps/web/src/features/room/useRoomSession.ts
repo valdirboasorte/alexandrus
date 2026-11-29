@@ -13,7 +13,15 @@ import {
   type Visibility,
 } from '@protocol';
 import { api } from '../../lib/api.ts';
-import { applyVideoSettings, captureDisplay, CaptureCancelled, FILM_BUFFER_MS, QUALITY_BITRATE, type CaptureSettings, type SourceChoice } from '../../lib/capture.ts';
+import {
+  applyVideoSettings,
+  captureDisplay,
+  CaptureCancelled,
+  FILM_BUFFER_MS,
+  QUALITY_BITRATE,
+  type CaptureSettings,
+  type SourceChoice,
+} from '../../lib/capture.ts';
 import { PonteClient, type PonteStatus } from '../../lib/ponte.ts';
 import { Broadcaster, type WatcherConnection } from '../../lib/rtc/Broadcaster.ts';
 import { StreamReceiver, type ReceiverState } from '../../lib/rtc/StreamReceiver.ts';
@@ -65,6 +73,8 @@ export interface LiveCapture {
   audioProcess: string | null;
   /** O som pedido não veio (navegador sem áudio de janela, Ponte falhou…). */
   audioMissing: boolean;
+  /** O que a pessoa escolheu no Alexandrus (ex.: 'remoteplay'). */
+  choice: SourceChoice;
 }
 
 /** Alguém recebendo a minha tela agora. */
@@ -122,6 +132,8 @@ export interface RoomSession {
 
   /** Playground da sala (preso à mesma conexão de sinalização). */
   pg: PlaygroundStore | null;
+  /** Faixa de som indo na minha transmissão agora (null = sem som). */
+  outAudio: MediaStreamTrack | null;
 
   /* sala */
   error: string | null;
@@ -176,6 +188,8 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
   const [fatal, setFatal] = useState<RoomFatal | null>(null);
   const [ponteStatus, setPonteStatus] = useState<PonteStatus>('idle');
   const [pg, setPg] = useState<PlaygroundStore | null>(null);
+  /** A faixa de som que está indo na transmissão (para o medidor de som). */
+  const [outAudio, setOutAudio] = useState<MediaStreamTrack | null>(null);
 
   const sigRef = useRef<SignalingClient | null>(null);
   const bcRef = useRef<Broadcaster | null>(null);
@@ -273,6 +287,7 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
       void bcRef.current?.setTracks(null, null);
       setPreviewStream(null);
       setLive(null);
+      setOutAudio(null);
       holdRadio(false);
       if (silent) streamInfoRef.current = { ...OFFLINE_STREAM };
       else publishStream({ ...OFFLINE_STREAM });
@@ -452,7 +467,7 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
         if (audioTrack) audioTrack.enabled = audioOnRef.current;
         const bc = bcRef.current!;
         await bc.setTracks(cap.video, audioTrack);
-        await bc.setLimits({ maxBitrate: QUALITY_BITRATE[s.quality].bps, maxFramerate: s.fps, content: s.content, auto: s.auto });
+        await bc.setLimits({ maxBitrate: QUALITY_BITRATE[s.quality].bps, maxFramerate: s.fps, content: s.content, auto: s.auto, totalBudget: s.budget });
         // As faixas antigas só param depois da troca: quem assiste não vê piscar.
         stopTracks(old);
         if (old.fromPonte && !fromPonte) ponteRef.current.stop();
@@ -464,7 +479,15 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
 
         const vs = cap.video.getSettings();
         setPreviewStream(new MediaStream([cap.video]));
-        setLive({ surface: cap.surface, label: cap.label, route, audioProcess, audioMissing });
+        setLive({
+          surface: cap.surface,
+          label: cap.label,
+          route,
+          audioProcess,
+          audioMissing,
+          choice,
+        });
+        setOutAudio(audioTrack);
         holdRadio(radioWouldLeak(route, audioProcess));
         publishStream({
           live: true,
@@ -512,7 +535,7 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
           if (info.live) publishStream({ ...info, width: vs.width, height: vs.height, fps: vs.frameRate ? Math.round(vs.frameRate) : next.fps, content: next.content });
         });
       }
-      void bcRef.current?.setLimits({ maxBitrate: QUALITY_BITRATE[next.quality].bps, maxFramerate: next.fps, content: next.content, auto: next.auto });
+      void bcRef.current?.setLimits({ maxBitrate: QUALITY_BITRATE[next.quality].bps, maxFramerate: next.fps, content: next.content, auto: next.auto, totalBudget: next.budget });
     },
     [publishStream],
   );
@@ -545,6 +568,7 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
     readStats,
     remote,
     pg,
+    outAudio,
     watch,
     readRemoteStats,
     reconnect,

@@ -308,6 +308,10 @@
   gap: 16px;
 }
 
+.source-panel__group[hidden] {
+  display: none;
+}
+
 .source-panel__group {
   display: grid;
   gap: 12px;
@@ -1712,4 +1716,26 @@ button.stage-chip__btn:active {
 /* barra de progresso do Windows 7 nas esperas da sala */
 .room-message__body .aero-progress {
   margin: 16px auto 0;
+}
+
+
+/* medidor do som que está saindo (quem transmite) */
+.audio-meter {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 20px;
+  padding: 0 2px;
+}
+
+.audio-meter__bar {
+  width: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.28);
+  transition: background 120ms linear;
+}
+
+.audio-meter__bar[data-on] {
+  background: linear-gradient(180deg, #d6fb8a, #48b52c);
+  box-shadow: 0 0 4px rgba(166, 230, 76, 0.7);
 }

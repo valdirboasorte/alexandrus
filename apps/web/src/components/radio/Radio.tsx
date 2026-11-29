@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
 import { RADIO, RADIO_TRACKS, trackAt } from '../../content/radio.ts';
 import { AeroButton } from '../ui/AeroButton.tsx';
 import { Icon } from '../ui/Icon.tsx';
@@ -22,11 +23,12 @@ import './radio.css';
  * pode bloquear o player aqui (aí a rádio avisa que não carregou).
  *
  * Pausar pelos botões daqui é lembrado: quem pausou não ouve a rádio começar
- * sozinha na próxima visita. Toca em todo o site, salas incluídas. Só pausa
- * sozinha quando a sua transmissão capturaria o som do próprio navegador
+ * sozinha na próxima visita. Toca só nos menus do site: dentro de uma sala
+ * (/sala/…) ela pausa e some, e volta a tocar ao sair se estava tocando.
+ * Também pausa quando a sua transmissão capturaria o som do próprio navegador
  * (Ponte com "tudo menos um app", ou o app escolhido é o navegador): aí ela
- * entraria no áudio de quem assiste. Volta quando essa captura acaba.
- * O aviso vem de useRoomSession pelo evento RADIO_HOLD_EVENT.
+ * entraria no áudio de quem assiste. Esse aviso vem de useRoomSession pelo
+ * evento RADIO_HOLD_EVENT.
  */
 
 /** Evento da janela: detail = true segura a rádio, false solta. */
@@ -145,9 +147,12 @@ type Status = 'idle' | 'loading' | 'ready' | 'error';
 type Mode = 'pill' | 'full';
 
 export function Radio() {
+  const { pathname } = useLocation();
+  /** Dentro de uma sala a rádio não toca nem aparece (é coisa dos menus). */
+  const inRoom = pathname.startsWith('/sala/');
   const [mode, setMode] = useState<Mode>('pill');
-  /** Segurada: a sua transmissão capturaria o som da rádio. */
-  const [held, setHeld] = useState(false);
+  /** Segurada: numa sala, ou a sua transmissão capturaria o som da rádio. */
+  const [held, setHeld] = useState(inRoom);
   const [status, setStatus] = useState<Status>('idle');
   const [playing, setPlaying] = useState(false);
   // cada visita começa do início do mix
@@ -167,7 +172,10 @@ export function Radio() {
   const userPausedRef = useRef(false);
   /** Estava tocando quando foi segurada: volta a tocar quando soltar. */
   const resumeRef = useRef(false);
-  const heldRef = useRef(false);
+  const heldRef = useRef(inRoom);
+  /** Os dois motivos para segurar: estar numa sala e a captura pegar o navegador. */
+  const roomHoldRef = useRef(inRoom);
+  const captureHoldRef = useRef(false);
 
   const current = trackAt(time);
   const track = RADIO_TRACKS[current];
@@ -248,27 +256,39 @@ export function Radio() {
     };
   }, [start]);
 
-  // A sua transmissão capturaria a rádio: segura (pausa e lembra). Acabou: solta e volta.
+  /** Segura (pausa e lembra) ou solta (volta a tocar se estava tocando). */
+  const applyHold = useCallback(() => {
+    const hold = roomHoldRef.current || captureHoldRef.current;
+    if (hold === heldRef.current) return;
+    heldRef.current = hold;
+    setHeld(hold);
+    const p = readyRef.current ? playerRef.current : null;
+    if (hold) {
+      if (p && p.getPlayerState() === PLAYING) {
+        resumeRef.current = true;
+        p.pauseVideo();
+      }
+    } else if (resumeRef.current) {
+      resumeRef.current = false;
+      p?.playVideo();
+    }
+  }, []);
+
+  // Entrou numa sala: pausa. Saiu: volta.
+  useEffect(() => {
+    roomHoldRef.current = inRoom;
+    applyHold();
+  }, [inRoom, applyHold]);
+
+  // A sua transmissão capturaria a rádio: segura. Acabou: solta e volta.
   useEffect(() => {
     const onHold = (e: Event) => {
-      const hold = (e as CustomEvent<boolean>).detail === true;
-      if (hold === heldRef.current) return;
-      heldRef.current = hold;
-      setHeld(hold);
-      const p = readyRef.current ? playerRef.current : null;
-      if (hold) {
-        if (p && p.getPlayerState() === PLAYING) {
-          resumeRef.current = true;
-          p.pauseVideo();
-        }
-      } else if (resumeRef.current) {
-        resumeRef.current = false;
-        p?.playVideo();
-      }
+      captureHoldRef.current = (e as CustomEvent<boolean>).detail === true;
+      applyHold();
     };
     window.addEventListener(RADIO_HOLD_EVENT, onHold);
     return () => window.removeEventListener(RADIO_HOLD_EVENT, onHold);
-  }, []);
+  }, [applyHold]);
 
   // posição: acompanha a faixa e lembra onde parou
   useEffect(() => {
@@ -361,7 +381,7 @@ export function Radio() {
       {/* O player de verdade: escondido e fora do alcance do teclado. Fica montado para não perder a posição. */}
       <div ref={hostRef} className="radio__engine" aria-hidden inert />
 
-      {mode === 'pill' && (
+      {mode === 'pill' && !inRoom && (
         <div className="radio-launch glass glass--frost" role="group" aria-label="Rádio Aero">
           <button type="button" className="radio-launch__open" onClick={() => setMode('full')} aria-label="Abrir a Rádio Aero">
             <span className="radio-launch__disc" data-spin={playing || undefined} aria-hidden>
@@ -377,7 +397,7 @@ export function Radio() {
         </div>
       )}
 
-      <section className="radio glass glass--frost" hidden={mode !== 'full'} aria-label="Rádio Aero">
+      <section className="radio glass glass--frost" hidden={inRoom || mode !== 'full'} aria-label="Rádio Aero">
         <header className="radio__head">
           <span className="radio__title">
             <strong>Rádio Aero</strong>

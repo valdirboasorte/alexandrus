@@ -75,6 +75,23 @@ export function SourceGlyph({ kind }: { kind: SourceChoice }) {
         </>
       )}
 
+      {kind === 'remoteplay' && (
+        <>
+          {/* tela do PC mostrando o jogo do console, com o sinal sem fio chegando (sem logotipos) */}
+          <path d="M29 52h14l3 7H26Z" fill={`url(#${g('body')})`} />
+          <ellipse cx="36" cy="60" rx="14" ry="2.6" fill="#9bbbd6" />
+          <rect x="7" y="14" width="58" height="38" rx="6" fill={`url(#${g('dark')})`} />
+          <rect x="11" y="18" width="50" height="30" rx="3" fill="#0b2a5a" />
+          <path d="M24 29h22a7 7 0 0 1 6.8 8.6l-1.3 5.5a3.5 3.5 0 0 1-6 1.5L43 42H27l-2.5 2.6a3.5 3.5 0 0 1-6-1.5l-1.3-5.5A7 7 0 0 1 24 29Z" fill={`url(#${g('pad')})`} />
+          <path d="M24.5 33.5v5M22 36h5" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="44" cy="34.5" r="1.8" fill="#ffd24a" />
+          <circle cx="47.5" cy="38" r="1.8" fill="#7fe04a" />
+          <path d="M11 18h50v10C44 23 28 30 11 25Z" fill={`url(#${g('shine')})`} opacity="0.45" />
+          <path d="M53 4c4 1.5 6.5 4 8 8M53 9c2 .8 3.2 2 4 4" stroke="#3aa6f5" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+          <circle cx="52.5" cy="13.5" r="2" fill="#3aa6f5" />
+        </>
+      )}
+
       {kind === 'app' && (
         <>
           <path d="M22 22h28a14 14 0 0 1 13.6 17.3l-2.6 11a7 7 0 0 1-12 3L44 48H28l-5 5.3a7 7 0 0 1-12-3l-2.6-11A14 14 0 0 1 22 22Z" fill={`url(#${g('pad')})`} />

@@ -8,7 +8,7 @@ export type { ContentKind };
  */
 
 /** O que a pessoa escolheu no Alexandrus (antes do seletor do navegador). */
-export type SourceChoice = 'app' | 'monitor' | 'window' | 'browser';
+export type SourceChoice = 'app' | 'monitor' | 'window' | 'browser' | 'remoteplay';
 
 /** Para monitor/janela: de onde tirar o som. */
 export type AudioPlan = 'ponte' | 'browser' | 'system' | 'none';
@@ -23,6 +23,13 @@ export interface CaptureSettings {
   content: ContentKind;
   /** Baixa a qualidade sozinho para quem está com a rede ruim (ver rtc/adaptive.ts). */
   auto: boolean;
+  /**
+   * Teto do envio TOTAL (bps), somando todo mundo que assiste. Cada espectador
+   * recebe no máximo budget ÷ espectadores. Serve para a transmissão não
+   * disputar a internet com o que está sendo transmitido (ex.: PS Remote Play).
+   * Ausente = sem teto total (só o teto por espectador).
+   */
+  budget?: number;
 }
 
 export const DEFAULT_SETTINGS: CaptureSettings = {
@@ -100,7 +107,7 @@ export async function captureDisplay(
   settings: CaptureSettings,
   opts: { wantBrowserAudio: boolean; allowSystemAudio: boolean },
 ): Promise<CaptureResult> {
-  const surface: DisplayCaptureSurfaceType = choice === 'app' ? 'window' : choice;
+  const surface: DisplayCaptureSurfaceType = choice === 'app' || choice === 'remoteplay' ? 'window' : choice;
   const options: DisplayMediaStreamOptions & Record<string, unknown> = {
     video: videoConstraints(settings, surface),
     audio: opts.wantBrowserAudio ? SOURCE_AUDIO : false,
@@ -164,6 +171,28 @@ export function withContent(s: CaptureSettings, content: ContentKind): CaptureSe
   const low = s.quality === 'leve' || s.quality === 'equilibrada';
   return { ...s, content, quality: content === 'film' && low ? 'alta' : s.quality };
 }
+
+/*
+ * PS Remote Play: o jogo já chega ao PC comprimido e o Remote Play precisa de
+ * internet folgada (a Sony recomenda 15 Mbps livres) e de processador para
+ * decodificar. Transmitir em 1080p60 para várias pessoas compete com ele e o
+ * jogo de quem joga trava. Estes perfis pegam leve: 720p (o próprio Remote Play
+ * costuma vir em 720p/1080p), teto total de envio e ajuste automático ligado.
+ */
+export type RemotePlayProfile = 'liso' | 'fluido';
+
+export const REMOTE_PLAY_PROFILES: Record<RemotePlayProfile, { label: string; hint: string; settings: CaptureSettings }> = {
+  liso: {
+    label: 'Jogo liso',
+    hint: '720p · 30 FPS · até 6 Mbps no total. O Remote Play fica com a internet e o processador.',
+    settings: { resolution: '720p', fps: 30, quality: 'leve', content: 'motion', auto: true, budget: 6_000_000 },
+  },
+  fluido: {
+    label: 'Mais fluido',
+    hint: '720p · 60 FPS · até 10 Mbps no total. Mais suave para quem assiste; use se a internet for boa.',
+    settings: { resolution: '720p', fps: 60, quality: 'equilibrada', content: 'motion', auto: true, budget: 10_000_000 },
+  },
+};
 
 /** Buffer de quem assiste um filme: um pouco de atraso em troca de não travar. */
 export const FILM_BUFFER_MS = 500;

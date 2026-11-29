@@ -21,6 +21,7 @@ import { PlaygroundPanel } from '../playground/PlaygroundPanel.tsx';
 import { PgDockButtons } from '../playground/RoomBits.tsx';
 import { RoomFx } from '../playground/RoomFx.tsx';
 import { ScreenFx } from '../playground/ScreenFx.tsx';
+import { AudioMeter, useAudioLevel } from './AudioMeter.tsx';
 
 /*
  * O palco da sala, igual para todo mundo. Cada pessoa pode ter uma tela ao
@@ -85,6 +86,7 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
   const [pgOpen, setPgOpen] = useState(false);
   const [pgPlace, setPgPlace] = useState<PlaceId>('world');
   const [tray, setTray] = useState(false);
+  const outLevel = useAudioLevel(s.outAudio);
   const copy = useCopy();
   const toast = useToast();
   const now = useNow();
@@ -276,8 +278,10 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
   }
 
   const live = s.live;
+  // fonte com som pedido, som ligado e nada saindo há 15 s: avisa (o jogo pode estar mesmo calado)
+  const quietLong = !!live && live.route !== 'none' && s.audioEnabled && outLevel.silentMs > 15_000;
   const alerts =
-    s.error || live?.audioMissing || live?.route === 'system' ? (
+    s.error || live?.audioMissing || live?.route === 'system' || quietLong ? (
       <div className="stage-alerts">
         {s.error && (
           <Note tone="bad">
@@ -299,6 +303,20 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
           </Note>
         )}
         {live?.route === 'system' && <Note tone="warn">Som do sistema inteiro: quem está na call pode se ouvir em eco.</Note>}
+        {quietLong && !live?.audioMissing && (
+          <Note tone="warn">
+            Nenhum som saindo há {Math.floor(outLevel.silentMs / 1000)} s. Se o jogo está fazendo barulho,{' '}
+            {live?.choice === 'remoteplay'
+              ? live.route === 'process'
+                ? 'o Remote Play pode estar tocando o som por outro processo: use “Trocar fonte” → Som do Remote Play → “Tudo menos o Discord”.'
+                : live.route === 'window'
+                  ? 'o navegador não está entregando o som dessa janela: use “Trocar fonte” → “Só o Remote Play” (com a Alexandrus Ponte).'
+                  : 'confira o volume do Remote Play e do Windows.'
+              : live?.route === 'window'
+                ? 'o navegador não está entregando o som dessa janela: tente a Alexandrus Ponte em “Trocar fonte”.'
+                : 'confira se o programa certo foi escolhido em “Trocar fonte”.'}
+          </Note>
+        )}
       </div>
     ) : null;
 
@@ -514,6 +532,7 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
         <>
           <span className="dock-audio">
             <Icon name={s.audioEnabled && live.route !== 'none' ? 'volume' : 'volumeOff'} />
+            {live.route !== 'none' && <AudioMeter level={outLevel.level} on={s.audioEnabled} />}
             <label htmlFor="live-audio">Áudio da sua tela</label>
             <AeroToggle id="live-audio" checked={s.audioEnabled} onChange={s.setAudioEnabled} label="Áudio da sua tela" disabled={live.route === 'none'} />
           </span>

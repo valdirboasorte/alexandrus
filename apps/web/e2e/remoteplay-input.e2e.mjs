@@ -111,6 +111,9 @@ try {
   });
   const pageOf = async (name, init) => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    // site publicado: o Chrome pede "acessar dispositivos na rede local" para falar com a Ponte;
+    // aqui a permissão é dada como a pessoa faria clicando em Permitir
+    await ctx.grantPermissions(['local-network-access'], { origin: new URL(BASE).origin }).catch((e) => log('sem grantPermissions local-network-access:', e.message.split(/\r?\n/)[0]));
     if (init) await ctx.addInitScript(init);
     await ctx.addInitScript((n) => {
       try {

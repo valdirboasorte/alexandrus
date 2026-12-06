@@ -1,4 +1,4 @@
-import { KEY_SCANCODES, RP_MAX_PADS_PER_VIEWER, STANDARD_BUTTONS, type RpPadState, type RpState, type RpUp } from '@protocol';
+import { KEY_SCANCODES, RP_MAX_PADS_PER_VIEWER, STANDARD_BUTTONS, type RpPadState, type RpPong, type RpState, type RpUp } from '@protocol';
 
 /*
  * Remote Play do lado de quem assiste: lê teclado, mouse e controles neste
@@ -21,13 +21,24 @@ export interface RpViewerSnapshot {
   engaged: boolean;
   locked: boolean;
   pads: string[];
+  /** Ida e volta dos comandos até a página de quem compartilha (ms, média móvel). */
+  rttMs: number | null;
+  /** Mais a ida e volta de lá até a Ponte (ms). */
+  ponteMs: number | null;
 }
 
 interface Sender {
   sendRp(msg: RpUp, fast?: boolean): boolean;
+  onPong: (p: RpPong) => void;
 }
 
 const PAD_HEARTBEAT_MS = 100;
+/** Controles lidos a 250 Hz (o rAF só dá a taxa da tela; controles USB mandam 125–250 Hz). */
+const PAD_POLL_MS = 4;
+/** Analógico mexendo sem botão novo: no máximo um pacote a cada 8 ms por controle (125 Hz). */
+const PAD_AXES_MIN_MS = 8;
+/** Movimento bruto do mouse: junta no máximo 4 ms antes de mandar. */
+const REL_FLUSH_MS = 4;
 
 /** Gamepad API → formato XInput (Y para cima, gatilhos 0..255). */
 export function padState(i: number, g: Gamepad): RpPadState {
@@ -59,16 +70,24 @@ export class RemotePlayViewer {
   private engaged = false;
   private mode: MouseMode = 'free';
   private raf = 0;
-  private pendingAbs: { x: number; y: number } | null = null;
   private pendingRel = { x: 0, y: 0 };
   private wheel = { x: 0, y: 0 };
-  private pads = new Map<number, { key: string; at: number; id: string }>();
+  private pads = new Map<number, { key: string; b: number; at: number; id: string }>();
   private held = new Set<string>();
   private buttons = new Set<number>();
   private lastDev = '';
   private disposed = false;
   private sender: Sender | null = null;
   private video: HTMLVideoElement | null = null;
+  private padTimer = 0;
+  /** Já apareceu algum controle (antes disso a leitura a 250 Hz nem consulta a API). */
+  private padsSeen = [...(navigator.getGamepads?.() ?? [])].some((g) => !!g);
+  private lastRel = 0;
+  private pingTimer = 0;
+  private pingN = 0;
+  private pingAt = new Map<number, number>();
+  private rttMs: number | null = null;
+  private ponteMs: number | null = null;
 
   onChange: (s: RpViewerSnapshot) => void = () => {};
 
@@ -85,6 +104,8 @@ export class RemotePlayViewer {
     stage.addEventListener('contextmenu', this.onContext, true);
     window.addEventListener('gamepadconnected', this.onPadsChanged);
     window.addEventListener('gamepaddisconnected', this.onPadsChanged);
+    // depuração e testes em desenvolvimento
+    if (import.meta.env.DEV) (window as unknown as { __rpViewer?: RemotePlayViewer }).__rpViewer = this;
   }
 
   /** Para quem vão os comandos (a tela em foco) e o vídeo onde clicar. */
@@ -96,6 +117,7 @@ export class RemotePlayViewer {
     }
     this.sender = sender;
     this.video = video;
+    if (sender) sender.onPong = this.onPong;
     if (!sender) this.setState(null);
   }
 
@@ -104,8 +126,22 @@ export class RemotePlayViewer {
     if (!this.allowed('kb') && !this.allowed('mouse')) this.disengage();
     if (!this.allowed('pad')) this.releasePads();
     this.sendDevices();
-    // o laço por quadro só roda enquanto há permissão (nada de custo à toa)
+    // laço por quadro, leitura dos controles e medidor só rodam com permissão (nada de custo à toa)
     if (s?.allowed && !this.raf) this.raf = requestAnimationFrame(this.loop);
+    if (s?.allowed && !this.padTimer) this.padTimer = window.setInterval(this.pollTick, PAD_POLL_MS);
+    if (!s?.allowed && this.padTimer) {
+      window.clearInterval(this.padTimer);
+      this.padTimer = 0;
+    }
+    if (s?.on && !this.pingTimer) {
+      this.pingTimer = window.setInterval(this.ping, 1000);
+      this.ping();
+    }
+    if (!s?.on && this.pingTimer) {
+      window.clearInterval(this.pingTimer);
+      this.pingTimer = 0;
+      this.rttMs = this.ponteMs = null;
+    }
     this.emit();
   }
 
@@ -116,7 +152,14 @@ export class RemotePlayViewer {
   }
 
   snapshot(): RpViewerSnapshot {
-    return { state: this.state, engaged: this.engaged, locked: !!document.pointerLockElement, pads: this.padNames() };
+    return {
+      state: this.state,
+      engaged: this.engaged,
+      locked: !!document.pointerLockElement,
+      pads: this.padNames(),
+      rttMs: this.rttMs === null ? null : Math.round(this.rttMs),
+      ponteMs: this.ponteMs === null ? null : Math.round(this.ponteMs),
+    };
   }
 
   private allowed(what: 'kb' | 'mouse' | 'pad') {
@@ -131,6 +174,26 @@ export class RemotePlayViewer {
   private send(m: RpUp, fast = false) {
     return this.sender?.sendRp(m, fast) ?? false;
   }
+
+  /* ---------------- medidor de atraso ---------------- */
+
+  private ping = () => {
+    if (document.visibilityState !== 'visible') return;
+    const n = ++this.pingN;
+    this.pingAt.set(n, performance.now());
+    if (this.pingAt.size > 10) this.pingAt.delete(this.pingAt.keys().next().value!);
+    this.send({ t: 'ping', n });
+  };
+
+  private onPong = (p: RpPong) => {
+    const at = this.pingAt.get(p.n);
+    if (at === undefined) return;
+    this.pingAt.delete(p.n);
+    const ms = performance.now() - at;
+    this.rttMs = this.rttMs === null ? ms : this.rttMs * 0.7 + ms * 0.3;
+    this.ponteMs = p.ponte;
+    this.emit();
+  };
 
   /* ---------------- engatar / soltar ---------------- */
 
@@ -214,11 +277,11 @@ export class RemotePlayViewer {
     if (!this.engaged) {
       // o primeiro clique só engata (não vira clique no jogo)
       this.engage();
-      if (this.mode === 'locked' && this.allowed('mouse')) void this.stage.requestPointerLock?.();
+      if (this.mode === 'locked' && this.allowed('mouse')) this.lockPointer();
       return;
     }
     if (this.mode === 'locked' && !document.pointerLockElement && this.allowed('mouse')) {
-      void this.stage.requestPointerLock?.();
+      this.lockPointer();
       return;
     }
     if (!this.allowed('mouse') || e.button < 0 || e.button > 4) return;
@@ -226,6 +289,21 @@ export class RemotePlayViewer {
     this.buttons.add(e.button);
     this.send({ t: 'mb', b: e.button, d: 1 });
   };
+
+  /**
+   * Pointer Lock com movimento bruto (unadjustedMovement): sem a aceleração do
+   * Windows de quem assiste e sem o atraso do cursor do sistema. Navegador sem
+   * suporte: cai no Pointer Lock comum.
+   */
+  private lockPointer() {
+    const el = this.stage as HTMLElement & { requestPointerLock(o?: { unadjustedMovement?: boolean }): Promise<void> | void };
+    try {
+      const r = el.requestPointerLock({ unadjustedMovement: true });
+      if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch(() => el.requestPointerLock());
+    } catch {
+      el.requestPointerLock();
+    }
+  }
 
   private onMouseUp = (e: MouseEvent) => {
     if (!this.buttons.has(e.button)) return;
@@ -240,12 +318,23 @@ export class RemotePlayViewer {
     if (document.pointerLockElement) {
       this.pendingRel.x += e.movementX;
       this.pendingRel.y += e.movementY;
+      // manda já (no máximo a cada 4 ms); o resto sai no próximo evento ou quadro
+      if (performance.now() - this.lastRel >= REL_FLUSH_MS) this.flushRel();
       return;
     }
     if (this.mode !== 'free') return;
     const pos = this.onVideo(e);
-    if (pos) this.pendingAbs = pos;
+    // sem esperar o próximo quadro: o navegador já entrega um evento por quadro de tela
+    if (pos) this.send({ t: 'ma', x: pos.x, y: pos.y }, true);
   };
+
+  private flushRel() {
+    const x = Math.max(-2000, Math.min(2000, Math.round(this.pendingRel.x)));
+    const y = Math.max(-2000, Math.min(2000, Math.round(this.pendingRel.y)));
+    if (!x && !y) return;
+    if (this.send({ t: 'mr', x, y }, true)) this.lastRel = performance.now();
+    this.pendingRel = { x: this.pendingRel.x - x, y: this.pendingRel.y - y };
+  }
 
   private onWheel = (e: WheelEvent) => {
     if (!this.engaged || !this.allowed('mouse') || !this.onVideo(e)) return;
@@ -255,7 +344,16 @@ export class RemotePlayViewer {
     const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 120 : 1.2;
     this.wheel.x += e.deltaX * k;
     this.wheel.y += e.deltaY * k;
+    this.flushWheel();
   };
+
+  private flushWheel() {
+    const wx = Math.trunc(this.wheel.x);
+    const wy = Math.trunc(this.wheel.y);
+    if (!wx && !wy) return;
+    this.send({ t: 'mw', x: Math.max(-1200, Math.min(1200, wx)), y: Math.max(-1200, Math.min(1200, wy)) });
+    this.wheel = { x: this.wheel.x - wx, y: this.wheel.y - wy };
+  }
 
   private onContext = (e: MouseEvent) => {
     if (this.engaged && this.onVideo(e)) e.preventDefault();
@@ -264,6 +362,7 @@ export class RemotePlayViewer {
   /* ---------------- controles ---------------- */
 
   private onPadsChanged = () => {
+    this.padsSeen = true;
     this.sendDevices();
     this.emit();
   };
@@ -298,7 +397,9 @@ export class RemotePlayViewer {
       // controle parado e em repouso que nunca foi usado: não liga um controle virtual à toa
       if (!prev && st.b === 0 && st.lt < 8 && st.rt < 8 && Math.abs(st.lx) < 8000 && Math.abs(st.ly) < 8000 && Math.abs(st.rx) < 8000 && Math.abs(st.ry) < 8000) return;
       if (prev && prev.key === key && now - prev.at < PAD_HEARTBEAT_MS) return;
-      if (this.send({ t: 'gp', ...st }, true)) this.pads.set(i, { key, at: now, id: g.id });
+      // botão novo vai na hora; só analógico mexendo, no máximo a 125 Hz
+      if (prev && prev.b === st.b && now - prev.at < PAD_AXES_MIN_MS) return;
+      if (this.send({ t: 'gp', ...st }, true)) this.pads.set(i, { key, b: st.b, at: now, id: g.id });
     });
     for (const [i] of this.pads) {
       if (!seen.has(i)) {
@@ -313,25 +414,14 @@ export class RemotePlayViewer {
   private loop = () => {
     this.raf = 0;
     if (this.disposed || !this.state?.allowed) return;
-    const now = performance.now();
-    if (this.pendingAbs) {
-      this.send({ t: 'ma', x: this.pendingAbs.x, y: this.pendingAbs.y }, true);
-      this.pendingAbs = null;
-    }
-    if (this.pendingRel.x || this.pendingRel.y) {
-      const x = Math.max(-2000, Math.min(2000, Math.round(this.pendingRel.x)));
-      const y = Math.max(-2000, Math.min(2000, Math.round(this.pendingRel.y)));
-      if (x || y) this.send({ t: 'mr', x, y }, true);
-      this.pendingRel = { x: this.pendingRel.x - x, y: this.pendingRel.y - y };
-    }
-    const wx = Math.trunc(this.wheel.x);
-    const wy = Math.trunc(this.wheel.y);
-    if (wx || wy) {
-      this.send({ t: 'mw', x: Math.max(-1200, Math.min(1200, wx)), y: Math.max(-1200, Math.min(1200, wy)) });
-      this.wheel = { x: this.wheel.x - wx, y: this.wheel.y - wy };
-    }
-    this.pollPads(now);
+    // sobras do movimento bruto que não saíram no último evento
+    if (this.pendingRel.x || this.pendingRel.y) this.flushRel();
     this.raf = requestAnimationFrame(this.loop);
+  };
+
+  private pollTick = () => {
+    if (this.disposed || !this.state?.allowed || !this.padsSeen) return;
+    this.pollPads(performance.now());
   };
 
   dispose() {
@@ -339,6 +429,8 @@ export class RemotePlayViewer {
     this.releasePads();
     this.disposed = true;
     cancelAnimationFrame(this.raf);
+    window.clearInterval(this.padTimer);
+    window.clearInterval(this.pingTimer);
     window.removeEventListener('keydown', this.onKey, true);
     window.removeEventListener('keyup', this.onKey, true);
     window.removeEventListener('blur', this.onBlur);

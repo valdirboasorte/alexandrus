@@ -259,6 +259,23 @@ export interface PonteStatusInfo extends PonteHello {
  * WebSocket: a Ponte atende um cliente por vez, e uma segunda conexão
  * derrubaria uma transmissão em andamento em outra aba.
  */
+/**
+ * Porta da Ponte. Só em desenvolvimento, localStorage 'alexandrus:ponte-port'
+ * troca a porta: os testes sobem uma Ponte própria e nunca tocam na Ponte de
+ * quem está usando o PC.
+ */
+export function pontePort(): number {
+  if (import.meta.env.DEV) {
+    try {
+      const v = Number(localStorage.getItem('alexandrus:ponte-port'));
+      if (Number.isInteger(v) && v > 1024 && v < 65536) return v;
+    } catch {
+      /* sem armazenamento */
+    }
+  }
+  return PONTE_DEFAULT_PORT;
+}
+
 export async function probePonte(port = PONTE_DEFAULT_PORT, timeoutMs = 2000): Promise<PonteStatusInfo | null> {
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);

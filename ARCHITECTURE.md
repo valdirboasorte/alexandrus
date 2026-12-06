@@ -326,9 +326,33 @@ navegador, o painel avisa que quem joga pode clicar em outras abas.
   `http://192.168…` o controle do espectador não aparece; em produção (HTTPS)
   aparece.
 - Remote Play vale na tela em foco (não no modo "Lado a lado").
-- Latência: a do WebRTC (o comando segue o mesmo caminho do vídeo) mais o
-  tempo da imagem voltar. Medido no e2e local: ~55–60 ms da tecla no
-  espectador até a janela no anfitrião, incluindo o Playwright.
+- Latência medida (mesmo PC, com um jogo rodando ao lado): comandos ~5–8 ms
+  de ida e volta até a Ponte; imagem ~40–50 ms da tela do anfitrião até a do
+  espectador a 60 FPS (30 FPS soma até 33 ms por comando, esperando o próximo
+  quadro — o painel oferece "Usar 60 FPS"). Pela internet soma-se a ida e
+  volta da rede.
+
+### O que foi feito para baixar o atraso
+
+- **Sem sincronia áudio/vídeo no jogo.** Vídeo e áudio vão em fluxos (msid)
+  separados quando o conteúdo não é filme: o navegador de quem assiste deixa de
+  segurar cada quadro pelo buffer do áudio. Com som, a mediana caiu de 56 para
+  45–50 ms e o pior caso de 112 para ~55 ms; o buffer de vídeo de 17 para 7 ms.
+  O modo Filme continua sincronizado (trocar de/para filme reoferece as conexões).
+- **Comandos sem esperar quadro:** movimento do mouse sai no próprio evento;
+  movimento bruto (Pointer Lock com `unadjustedMovement`, sem aceleração do
+  Windows de quem assiste) sai a cada 4 ms; controles lidos a 250 Hz, botão novo
+  na hora e analógico no máximo a 125 Hz; rolagem na hora.
+- **H.264 por hardware continua o primeiro codec:** VP8/VP9 por software
+  perderam resolução por falta de CPU com um jogo aberto.
+- **Medidor no painel do espectador:** ping a cada segundo pelo canal de
+  comandos, mais a ida e volta da página do anfitrião até a Ponte.
+
+Testes de atraso (não tocam no PC de quem usa: nada vem para a frente):
+`node apps/web/e2e/latencia-video.e2e.mjs [--fps 30|60] [--som] [--comandos]`
+e `node apps/web/e2e/remoteplay-sem-foco.e2e.mjs`. Todos os testes de Remote
+Play sobem uma Ponte própria na porta 47698 (chave de desenvolvimento
+`alexandrus:ponte-port`), para nunca encostar na Ponte aberta de quem usa o PC.
 
 ### Testes
 

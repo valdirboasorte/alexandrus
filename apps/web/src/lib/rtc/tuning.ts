@@ -33,8 +33,16 @@ export function tuneOpus(sdp: string): string {
 export function preferVideoCodecs(transceiver: RTCRtpTransceiver) {
   const caps = RTCRtpSender.getCapabilities?.('video');
   if (!caps || typeof transceiver.setCodecPreferences !== 'function') return;
+  // teste/depuração: localStorage 'alexandrus:codec' = 'vp8' | 'vp9' | 'av1' | 'h264' passa esse na frente
+  let first = '';
+  try {
+    first = (localStorage.getItem('alexandrus:codec') ?? '').toLowerCase();
+  } catch {
+    /* sem armazenamento */
+  }
   const rank = (c: RTCRtpCodec) => {
     const mime = c.mimeType.toLowerCase();
+    if (first && mime === `video/${first}`) return -1;
     if (mime === 'video/h264') return /profile-level-id=42e0|packetization-mode=1/.test(c.sdpFmtpLine ?? '') ? 0 : 1;
     if (mime === 'video/vp9') return 2;
     if (mime === 'video/av1') return 3;

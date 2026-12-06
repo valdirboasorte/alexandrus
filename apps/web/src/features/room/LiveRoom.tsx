@@ -449,7 +449,7 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
     ) : panel === 'rp' ? (
       live && s.rpHost && rpView ? (
         <DockPanel title="Remote Play" onClose={close}>
-          <RemotePlayPanel host={s.rpHost} view={rpView} live={live} size={{ w: s.previewStream?.getVideoTracks()[0]?.getSettings().width, h: s.previewStream?.getVideoTracks()[0]?.getSettings().height }} />
+          <RemotePlayPanel host={s.rpHost} view={rpView} live={live} fps={s.settings.fps} onFps60={() => s.updateSettings({ ...s.settings, fps: 60 })} size={{ w: s.previewStream?.getVideoTracks()[0]?.getSettings().width, h: s.previewStream?.getVideoTracks()[0]?.getSettings().height }} />
         </DockPanel>
       ) : rpState ? (
         <DockPanel title="Remote Play" onClose={close}>

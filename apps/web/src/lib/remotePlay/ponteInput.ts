@@ -1,12 +1,11 @@
 import {
-  PONTE_DEFAULT_PORT,
   type PonteInputClientMessage,
   type PonteInputServerMessage,
   type PonteInputTarget,
   type PonteMonitorInfo,
   type PonteWindowInfo,
 } from '@protocol';
-import { probePonte } from '../ponte.ts';
+import { pontePort, probePonte } from '../ponte.ts';
 
 /*
  * Conexão da página de quem compartilha com a Ponte, só para o Remote Play:
@@ -47,7 +46,7 @@ export class PonteInput {
   onStatus: (s: PonteInputStatus) => void = () => {};
   onMessage: (m: PonteInputServerMessage) => void = () => {};
 
-  constructor(private readonly port = PONTE_DEFAULT_PORT) {}
+  constructor(private readonly port = pontePort()) {}
 
   /** Começa (ou continua) a tentar falar com a Ponte. */
   want() {

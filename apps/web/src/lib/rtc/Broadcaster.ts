@@ -78,6 +78,13 @@ export class Broadcaster {
   private videoTrack: MediaStreamTrack | null = null;
   private audioTrack: MediaStreamTrack | null = null;
   private readonly msid = new MediaStream();
+  /**
+   * Jogo e apps: vídeo e áudio em fluxos (msid) separados. Com o mesmo fluxo, o
+   * navegador de quem assiste sincroniza a imagem com o som e segura cada quadro
+   * pelo buffer do áudio (~50 ms a mais). No filme a sincronia vale mais.
+   */
+  private readonly videoOnly = new MediaStream();
+  private readonly audioOnly = new MediaStream();
   private limits: SenderLimits = { maxBitrate: 6_000_000, maxFramerate: 60, content: 'motion', auto: true };
   private closed = false;
   private ticking = false;
@@ -134,7 +141,15 @@ export class Broadcaster {
   }
 
   async setLimits(limits: SenderLimits) {
+    const resync = (limits.content === 'film') !== (this.limits.content === 'film');
     this.limits = limits;
+    if (resync) {
+      // entrou/saiu do modo filme: a sincronia áudio/vídeo é decidida na oferta,
+      // então cada espectador recebe uma oferta nova (ele reconecta sozinho)
+      for (const p of [...this.peers.values()]) void this.addViewer(p.id, p.name);
+      this.onChange();
+      return;
+    }
     // Mudou o teto ou desligou o automático: recomeça do degrau mais alto.
     for (const p of this.peers.values()) p.adapt = { ...INITIAL_ADAPT, changedAt: Date.now() };
     await Promise.all([...this.peers.values()].map((p) => this.applyPeer(p)));
@@ -205,8 +220,9 @@ export class Broadcaster {
     this.removeViewer(id, false);
 
     const pc = new RTCPeerConnection({ iceServers: this.iceServers, bundlePolicy: 'max-bundle' });
-    const video = pc.addTransceiver(this.videoTrack ?? 'video', { direction: 'sendonly', streams: [this.msid] });
-    const audio = pc.addTransceiver(this.audioTrack ?? 'audio', { direction: 'sendonly', streams: [this.msid] });
+    const sync = this.limits.content === 'film';
+    const video = pc.addTransceiver(this.videoTrack ?? 'video', { direction: 'sendonly', streams: [sync ? this.msid : this.videoOnly] });
+    const audio = pc.addTransceiver(this.audioTrack ?? 'audio', { direction: 'sendonly', streams: [sync ? this.msid : this.audioOnly] });
     preferVideoCodecs(video);
     // Remote Play: teclas/botões em ordem e garantidos; mouse e controle sem retransmissão
     const rp = pc.createDataChannel(RP_CHANNEL, { ordered: true });

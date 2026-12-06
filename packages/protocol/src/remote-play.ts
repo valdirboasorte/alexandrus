@@ -86,7 +86,9 @@ export type RpUp =
   /** Solta tudo o que eu estava segurando (perdi o foco, saí da tela). */
   | { t: 'rel' }
   /** Dispositivos do espectador, para o painel de quem compartilha. */
-  | { t: 'dev'; kb: boolean; mouse: boolean; pads: string[] };
+  | { t: 'dev'; kb: boolean; mouse: boolean; pads: string[] }
+  /** Medidor de atraso: quem compartilha responde na hora com RpPong. */
+  | { t: 'ping'; n: number };
 
 /* ------------------------------------------------------------------ */
 /* Quem compartilha → espectador                                        */
@@ -107,6 +109,13 @@ export interface RpState {
   padType: 'xbox' | 'ds4';
   /** Nomes de quem mandou comando nos últimos RP_ACTIVE_MS. */
   active: string[];
+}
+
+/** Resposta a um ping. ponte = ida e volta da página até a Ponte (ms), se medida. */
+export interface RpPong {
+  t: 'pong';
+  n: number;
+  ponte: number | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -180,6 +189,10 @@ export function parseRpUp(raw: unknown): RpUp | null {
     }
     case 'rel':
       return { t: 'rel' };
+    case 'ping': {
+      const n = clampInt(m.n, 0, 1e9);
+      return n === null || m.n !== n ? null : { t: 'ping', n };
+    }
     case 'dev': {
       if (typeof m.kb !== 'boolean' || typeof m.mouse !== 'boolean' || !Array.isArray(m.pads)) return null;
       const pads = m.pads
@@ -281,7 +294,8 @@ export type PonteInputClientMessage =
   | ({ t: 'gp'; u: number } & RpPadState)
   | { t: 'gpx'; u: number; i: number }
   /** Solta tudo daquele espectador e desconecta os controles dele. */
-  | { t: 'rel'; u: number };
+  | { t: 'rel'; u: number }
+  | { t: 'ping' };
 
 export type PonteInputServerMessage =
   | { t: 'hello'; app: 'alexandrus-ponte'; version: string; input: true; gamepad: boolean; gamepadError?: string; hotkey: string | null }
@@ -292,6 +306,7 @@ export type PonteInputServerMessage =
   | { t: 'pads'; items: { u: number; i: number; type: 'xbox' | 'ds4' }[] }
   /** Comandos chegando mas a janela alvo não está em primeiro plano (no máximo 1 aviso/2 s). */
   | { t: 'background' }
+  | { t: 'pong' }
   | { t: 'error'; code: string; message: string };
 
 /** Atalho no PC de quem compartilha que corta todos os comandos remotos na hora. */

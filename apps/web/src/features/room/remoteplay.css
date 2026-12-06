@@ -319,3 +319,17 @@
 .rp-panel .segmented__option[aria-checked='false'] {
   color: var(--white);
 }
+
+.rp-latency {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.rp-latency strong {
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.rp-latency span {
+  color: var(--warn);
+}

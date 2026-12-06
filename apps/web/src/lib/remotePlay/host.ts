@@ -99,9 +99,12 @@ interface ViewerRt {
   holding: boolean;
 }
 
-/** Fichas por segundo / máximo acumulado. Movimento a 240 Hz cabe folgado. */
-const FAST_RATE = 400;
-const FAST_BURST = 200;
+/**
+ * Fichas por segundo / máximo acumulado. Cabe com folga: mouse a 240 Hz +
+ * movimento bruto a 500 Hz + dois controles a 125 Hz.
+ */
+const FAST_RATE = 1200;
+const FAST_BURST = 400;
 const SLOW_RATE = 120;
 const SLOW_BURST = 80;
 /** Descartes por estouro, em 10 s, que bloqueiam a pessoa automaticamente. */
@@ -121,6 +124,10 @@ export class RemotePlayHost implements InputSink {
   private timer: number;
   private strikeTimer: number;
   private disposed = false;
+  /** Ida e volta até a Ponte (ms), medida a cada 2 s. */
+  private ponteRtt: number | null = null;
+  private ponteSent = 0;
+  private pingTimer: number;
 
   constructor(
     private readonly bc: Broadcaster,
@@ -140,6 +147,14 @@ export class RemotePlayHost implements InputSink {
     this.timer = window.setInterval(() => this.broadcast(), 1000);
     // depuração e testes em desenvolvimento: window.__rpHost.view()
     if (import.meta.env.DEV) (window as unknown as { __rpHost?: RemotePlayHost }).__rpHost = this;
+    this.pingTimer = window.setInterval(() => {
+      if (!this.ponte.ready) {
+        this.ponteRtt = null;
+        return;
+      }
+      this.ponteSent = performance.now();
+      this.ponte.send({ t: 'ping' });
+    }, 2000);
     this.strikeTimer = window.setInterval(() => {
       for (const r of this.rt.values()) r.strikes = 0;
     }, 10_000);
@@ -371,6 +386,11 @@ export class RemotePlayHost implements InputSink {
       this.releaseUser(peerId);
       return;
     }
+    if (m.t === 'ping') {
+      // responde na hora, sem esperar nada (o espectador mede a ida e volta)
+      this.bc.sendControl(peerId, JSON.stringify({ t: 'pong', n: m.n, ponte: this.ponteRtt }));
+      return;
+    }
     // soltar tecla/botão sempre passa (a Ponte só solta o que esta pessoa segurou)
     const isRelease = (m.t === 'k' || m.t === 'mb') && m.d === 0;
     if ((!isRelease && !this.allowedFor(peerId).allowed) || (!isRelease && !this.deviceAllowed(m))) {
@@ -455,6 +475,13 @@ export class RemotePlayHost implements InputSink {
         this.onChange();
         break;
       }
+      case 'pong':
+        if (this.ponteSent) {
+          const ms = performance.now() - this.ponteSent;
+          this.ponteRtt = this.ponteRtt === null ? ms : this.ponteRtt * 0.7 + ms * 0.3;
+          this.ponteSent = 0;
+        }
+        break;
       case 'background':
         this.background = Date.now();
         this.onChange();
@@ -474,6 +501,7 @@ export class RemotePlayHost implements InputSink {
     this.disposed = true;
     window.clearInterval(this.timer);
     window.clearInterval(this.strikeTimer);
+    window.clearInterval(this.pingTimer);
     this.bc.setInputSink(null);
     this.ponte.disarm();
     this.ponte.release();

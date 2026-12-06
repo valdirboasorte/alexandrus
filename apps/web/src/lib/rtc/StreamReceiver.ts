@@ -1,4 +1,4 @@
-import { RP_CHANNEL, RP_FAST_CHANNEL, type RpState, type RpUp, type SignalData } from '@protocol';
+import { RP_CHANNEL, RP_FAST_CHANNEL, type RpPong, type RpState, type RpUp, type SignalData } from '@protocol';
 import type { SignalingClient } from '../signaling.ts';
 import { createViewerStatsReader, type ViewerStats } from './stats.ts';
 import { setReceiverBuffer, tuneOpus } from './tuning.ts';
@@ -36,6 +36,8 @@ export class StreamReceiver {
   rpState: RpState | null = null;
   /** Chamado quando o estado do Remote Play muda ou o canal abre/fecha. */
   onRp: (state: RpState | null, channelOpen: boolean) => void = () => {};
+  /** Resposta ao medidor de atraso do Remote Play. */
+  onPong: (p: RpPong) => void = () => {};
 
   constructor(
     private readonly signaling: SignalingClient,
@@ -103,10 +105,12 @@ export class StreamReceiver {
         ch.onmessage = (m) => {
           if (typeof m.data !== 'string' || m.data.length > 2048) return;
           try {
-            const v = JSON.parse(m.data) as RpState;
+            const v = JSON.parse(m.data) as RpState | RpPong;
             if (v && v.t === 'rp') {
               this.rpState = v;
               this.onRp(v, true);
+            } else if (v && v.t === 'pong' && typeof v.n === 'number') {
+              this.onPong(v);
             }
           } catch {
             /* mensagem estranha: ignora */

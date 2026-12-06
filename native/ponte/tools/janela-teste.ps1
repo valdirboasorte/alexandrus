@@ -40,7 +40,15 @@ $lbl.Enabled = $false
 $f.Controls.Add($lbl)
 
 $f.add_PreviewKeyDown({ param($s, $e) $e.IsInputKey = $true })
-$f.add_KeyDown({ param($s, $e) L ("kd " + $e.KeyCode); $e.Handled = $true; $e.SuppressKeyPress = $true })
+$f.add_KeyDown({ param($s, $e)
+  L ("kd " + $e.KeyCode)
+  # tecla L: acende/apaga a janela (o teste de atraso cronometra a mudança chegando no vídeo)
+  if ($e.KeyCode -eq 'L') {
+    if ($f.BackColor.R -gt 128) { $f.BackColor = [System.Drawing.Color]::FromArgb(0, 70, 140) } else { $f.BackColor = [System.Drawing.Color]::White }
+    $f.Refresh()
+  }
+  $e.Handled = $true; $e.SuppressKeyPress = $true
+})
 $f.add_KeyUp({ param($s, $e) L ("ku " + $e.KeyCode); $e.Handled = $true })
 $f.add_MouseDown({ param($s, $e) L ("md " + $e.Button + " " + $e.X + " " + $e.Y) })
 $f.add_MouseUp({ param($s, $e) L ("mu " + $e.Button + " " + $e.X + " " + $e.Y) })

@@ -71,7 +71,22 @@ function viewerStatus(v: RpViewer, on: boolean): { text: string; tone: 'ok' | 'i
 /* Quem compartilha                                                     */
 /* ------------------------------------------------------------------ */
 
-export function RemotePlayPanel({ host, view, live, size }: { host: RemotePlayHost; view: RpHostView; live: LiveCapture | null; size: { w?: number; h?: number } }) {
+export function RemotePlayPanel({
+  host,
+  view,
+  live,
+  size,
+  fps,
+  onFps60,
+}: {
+  host: RemotePlayHost;
+  view: RpHostView;
+  live: LiveCapture | null;
+  size: { w?: number; h?: number };
+  /** FPS pedido da transmissão (30 = cada comando espera até 33 ms pelo próximo quadro). */
+  fps: number;
+  onFps60: () => void;
+}) {
   const [targets, setTargets] = useState<PonteTargets | null>(null);
   const [loading, setLoading] = useState(false);
   const c = view.config;
@@ -192,7 +207,16 @@ export function RemotePlayPanel({ host, view, live, size }: { host: RemotePlayHo
             )}
           </div>
 
-          {view.background && c.on && <Note tone="info">A janela do jogo não está na frente: os comandos estão sendo ignorados. Clique no jogo.</Note>}
+          {c.on && fps < 60 && (
+        <Note tone="info">
+          A transmissão está em {fps} FPS: cada comando espera até {Math.round(1000 / fps)} ms pelo próximo quadro.{' '}
+          <AeroButton size="sm" variant="glass" onClick={onFps60}>
+            Usar 60 FPS
+          </AeroButton>
+        </Note>
+      )}
+
+      {view.background && c.on && <Note tone="info">A janela do jogo não está na frente: os comandos estão sendo ignorados. Clique no jogo.</Note>}
 
           <div className="rp-field">
             <span className="rp-field__label">Dispositivos liberados</span>
@@ -318,7 +342,7 @@ const MODE_KEY = 'alexandrus:rp-mouse';
 /** Liga o RemotePlayViewer ao palco e à tela em foco. */
 export function useRemotePlayViewer(stageRef: RefObject<HTMLDivElement | null>, videoRef: RefObject<HTMLVideoElement | null>, rx: StreamReceiver | null, state: RpState | null) {
   const ctl = useRef<RemotePlayViewer | null>(null);
-  const [snap, setSnap] = useState<RpViewerSnapshot>({ state: null, engaged: false, locked: false, pads: [] });
+  const [snap, setSnap] = useState<RpViewerSnapshot>({ state: null, engaged: false, locked: false, pads: [], rttMs: null, ponteMs: null });
   const [mode, setModeState] = useState<MouseMode>(() => (localStorage.getItem(MODE_KEY) === 'locked' ? 'locked' : 'free'));
 
   useEffect(() => {
@@ -451,6 +475,16 @@ export function RemotePlayViewerPanel({ state, snap, mode, onMode }: { state: Rp
           <p className="rp-hint">Nenhum controle detectado. Ligue o controle e aperte um botão com esta aba em foco.</p>
         )}
       </div>
+      {snap.rttMs !== null && (
+        <div className="rp-field">
+          <span className="rp-field__label">Atraso dos comandos</span>
+          <p className="rp-latency">
+            <strong>{snap.rttMs + (snap.ponteMs ?? 0)} ms</strong> ida e volta até o PC
+            {snap.rttMs + (snap.ponteMs ?? 0) > 120 && <span> · alto: rede lenta ou Wi-Fi fraco de um dos lados</span>}
+          </p>
+          <p className="rp-hint">A imagem leva mais um pouco para voltar (captura, vídeo e tela).</p>
+        </div>
+      )}
       {state.active.length > 0 && <p className="rp-hint">Jogando agora: {state.active.join(', ')}.</p>}
     </div>
   );

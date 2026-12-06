@@ -17,7 +17,8 @@
  *
  * Requer servidor (8790) e Vite (5173) rodando, a Ponte compilada
  * (native/ponte/build.ps1) e o driver ViGEmBus. A Ponte do teste usa a porta
- * padrão 47613: feche a sua Ponte antes. A janela de teste vem para a frente.
+ * 47698 (a página aprende pela chave de desenvolvimento 'alexandrus:ponte-port'),
+ * então a Ponte de quem usa o PC não é tocada. A janela de teste vem para a frente.
  */
 import { chromium } from 'playwright-core';
 import { spawn, execFileSync } from 'node:child_process';
@@ -57,7 +58,9 @@ const waitLog = async (pred, ms = 3000) => {
   return false;
 };
 
-const ponte = spawn(join(root, 'native', 'ponte', 'bin', 'AlexandrusPonte.exe'), [], { stdio: ['ignore', 'pipe', 'pipe'] });
+// Ponte própria numa porta de teste: nunca toca na Ponte de quem está usando o PC
+const TEST_PONTE_PORT = Number(process.env.PONTE_PORT ?? 47698);
+const ponte = spawn(join(root, 'native', 'ponte', 'bin', 'AlexandrusPonte.exe'), ['--port', String(TEST_PONTE_PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
 let ponteOut = '';
 ponte.stdout.on('data', (d) => (ponteOut += d));
 ponte.stderr.on('data', (d) => (ponteOut += d));
@@ -111,6 +114,7 @@ try {
   });
   const pageOf = async (name, init) => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await ctx.addInitScript((p) => localStorage.setItem('alexandrus:ponte-port', String(p)), TEST_PONTE_PORT);
     // site publicado: o Chrome pede "acessar dispositivos na rede local" para falar com a Ponte;
     // aqui a permissão é dada como a pessoa faria clicando em Permitir
     await ctx.grantPermissions(['local-network-access'], { origin: new URL(BASE).origin }).catch((e) => log('sem grantPermissions local-network-access:', e.message.split(/\r?\n/)[0]));

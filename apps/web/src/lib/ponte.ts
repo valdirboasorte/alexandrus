@@ -248,6 +248,10 @@ export class PonteClient {
 export interface PonteStatusInfo extends PonteHello {
   connected: boolean;
   capturing: boolean;
+  /** Ponte 0.2+: Remote Play (injeção de teclado/mouse). */
+  input: boolean;
+  /** Driver de controle virtual (ViGEmBus) disponível. */
+  gamepad: boolean;
 }
 
 /**
@@ -269,6 +273,8 @@ export async function probePonte(port = PONTE_DEFAULT_PORT, timeoutMs = 2000): P
       processLoopback: !!j.processLoopback,
       connected: !!j.connected,
       capturing: !!j.capturing,
+      input: !!j.input,
+      gamepad: !!j.gamepad,
     };
   } catch {
     return null;

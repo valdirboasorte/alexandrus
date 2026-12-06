@@ -1,4 +1,4 @@
-import type { SignalData } from '@protocol';
+import { RP_CHANNEL, RP_FAST_CHANNEL, type RpState, type RpUp, type SignalData } from '@protocol';
 import type { SignalingClient } from '../signaling.ts';
 import { createViewerStatsReader, type ViewerStats } from './stats.ts';
 import { setReceiverBuffer, tuneOpus } from './tuning.ts';
@@ -28,8 +28,14 @@ export class StreamReceiver {
   private closed = false;
   /** Buffer de reprodução (ms): 0 para jogo, maior para filme. */
   private bufferMs = 0;
+  private rp: RTCDataChannel | null = null;
+  private rpFast: RTCDataChannel | null = null;
   stream: MediaStream | null = null;
   state: ReceiverState = 'waiting';
+  /** Último estado de Remote Play que quem compartilha mandou (null = nada ainda). */
+  rpState: RpState | null = null;
+  /** Chamado quando o estado do Remote Play muda ou o canal abre/fecha. */
+  onRp: (state: RpState | null, channelOpen: boolean) => void = () => {};
 
   constructor(
     private readonly signaling: SignalingClient,
@@ -82,6 +88,35 @@ export class StreamReceiver {
       stream.addTrack(ev.track);
       this.onStream(stream);
     };
+    pc.ondatachannel = (ev) => {
+      if (this.pc !== pc) return;
+      const ch = ev.channel;
+      if (ch.label === RP_CHANNEL) {
+        this.rp = ch;
+        ch.onopen = () => this.onRp(this.rpState, true);
+        ch.onclose = () => {
+          if (this.rp !== ch) return;
+          this.rp = null;
+          this.rpState = null;
+          this.onRp(null, false);
+        };
+        ch.onmessage = (m) => {
+          if (typeof m.data !== 'string' || m.data.length > 2048) return;
+          try {
+            const v = JSON.parse(m.data) as RpState;
+            if (v && v.t === 'rp') {
+              this.rpState = v;
+              this.onRp(v, true);
+            }
+          } catch {
+            /* mensagem estranha: ignora */
+          }
+        };
+        if (ch.readyState === 'open') this.onRp(this.rpState, true);
+      } else if (ch.label === RP_FAST_CHANNEL) {
+        this.rpFast = ch;
+      }
+    };
     pc.onicecandidate = (ev) => {
       this.signaling.send({ t: 'signal', to, data: { kind: 'ice', side: 'sub', candidate: ev.candidate ? ev.candidate.toJSON() : null } });
     };
@@ -128,6 +163,24 @@ export class StreamReceiver {
     }, ms);
   }
 
+  /** Manda um comando de Remote Play. fast = canal sem retransmissão (mouse, controle). */
+  sendRp(msg: RpUp, fast = false): boolean {
+    const ch = fast ? (this.rpFast ?? this.rp) : this.rp;
+    if (!ch || ch.readyState !== 'open') return false;
+    // fila cheia (rede travou): descarta movimento em vez de acumular atraso
+    if (fast && ch.bufferedAmount > 16 * 1024) return false;
+    try {
+      ch.send(JSON.stringify(msg));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  get rpOpen(): boolean {
+    return this.rp?.readyState === 'open';
+  }
+
   stats(): Promise<ViewerStats> | null {
     return this.readStats ? this.readStats() : null;
   }
@@ -142,11 +195,17 @@ export class StreamReceiver {
     window.clearTimeout(this.retryTimer);
     if (this.pc) {
       this.pc.ontrack = null;
+      this.pc.ondatachannel = null;
       this.pc.onicecandidate = null;
       this.pc.onconnectionstatechange = null;
       this.pc.close();
     }
     this.pc = null;
+    for (const ch of [this.rp, this.rpFast]) if (ch) ch.onopen = ch.onclose = ch.onmessage = null;
+    const hadRp = this.rp !== null || this.rpState !== null;
+    this.rp = this.rpFast = null;
+    this.rpState = null;
+    if (hadRp) this.onRp(null, false);
     this.readStats = null;
     this.pendingIce = [];
     if (notify) {

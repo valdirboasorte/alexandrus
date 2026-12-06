@@ -11,6 +11,7 @@ namespace AlexandrusPonte
         static int Main(string[] args)
         {
             try { Console.OutputEncoding = new UTF8Encoding(false); } catch (Exception) { }
+            Win.InitDpi();
             int port = 47613;
             bool list = false, noOrigin = false, exclude = false;
             string[] capArgs = null;

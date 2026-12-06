@@ -10,7 +10,7 @@ namespace AlexandrusPonte
 {
     public class Server
     {
-        public const string Version = "0.1.0";
+        public const string Version = "0.2.0";
         readonly int port;
         readonly HashSet<string> origins;
         readonly bool allowNoOrigin;
@@ -81,6 +81,10 @@ namespace AlexandrusPonte
             d["processLoopback"] = build >= 19041;
             d["connected"] = c != null;
             d["capturing"] = c != null && c.Capturing;
+            // Remote Play (Ponte 0.2+): injeção de teclado/mouse e controles virtuais
+            d["input"] = true;
+            d["gamepad"] = InputSession.Shared.Pads.Available;
+            d["armed"] = InputSession.Shared.Armed;
             return ToJson(d);
         }
 
@@ -143,6 +147,17 @@ namespace AlexandrusPonte
                 byte[] rb = Encoding.ASCII.GetBytes(resp);
                 ns.Write(rb, 0, rb.Length); ns.Flush();
 
+                string wsPath = lines.Length > 0 && lines[0].Split(' ').Length > 1 ? lines[0].Split(' ')[1] : "/";
+                if (wsPath == "/input")
+                {
+                    // Remote Play: cliente separado do áudio (não derruba a captura)
+                    InputClient ic = new InputClient(new WsConnection(ns), origin ?? "(sem origem)");
+                    Console.WriteLine("Remote Play conectado: " + ic.Origin);
+                    ic.Run();
+                    Console.WriteLine("Remote Play desconectado: " + ic.Origin);
+                    try { tc.Close(); } catch (Exception) { }
+                    return;
+                }
                 Client cl = new Client(new WsConnection(ns), origin ?? "(sem origem)");
                 Client old;
                 lock (curLock) { old = current; current = cl; }

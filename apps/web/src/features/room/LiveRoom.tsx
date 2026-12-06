@@ -22,6 +22,7 @@ import { PgDockButtons } from '../playground/RoomBits.tsx';
 import { RoomFx } from '../playground/RoomFx.tsx';
 import { ScreenFx } from '../playground/ScreenFx.tsx';
 import { AudioMeter, useAudioLevel } from './AudioMeter.tsx';
+import { RemotePlayHint, RemotePlayHostChip, RemotePlayPanel, RemotePlayViewerChip, RemotePlayViewerPanel, useRemotePlayViewer } from './RemotePlay.tsx';
 
 /*
  * O palco da sala, igual para todo mundo. Cada pessoa pode ter uma tela ao
@@ -64,7 +65,7 @@ function filmText(st: LiveStream) {
   return st.info.content === 'film' ? ' · filme' : '';
 }
 
-type Panel = 'quality' | 'people' | 'stats' | null;
+type Panel = 'quality' | 'people' | 'stats' | 'rp' | null;
 type Layout = 'focus' | 'grid';
 
 export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boolean; onLeave?: () => void }) {
@@ -150,6 +151,24 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [toggle]);
+
+  /* Remote Play de quem assiste: só na tela em foco (não no lado a lado) */
+  const rpTargetId = !grid && focused && !focusIsMe ? focused.peerId : null;
+  const rpState = rpTargetId ? (s.remote[rpTargetId]?.rp ?? null) : null;
+  const rpRx = rpTargetId && rpState ? s.rpSender(rpTargetId) : null;
+  const rpv = useRemotePlayViewer(stageRef, videoRef, rpRx, rpState);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    if (rpv.snap.engaged) el.dataset.rpEngaged = '';
+    else delete el.dataset.rpEngaged;
+  }, [rpv.snap.engaged]);
+  // abriu um painel ou a gaveta: solta o teclado e o mouse
+  const { release: rpRelease } = rpv;
+  useEffect(() => {
+    if (panel || drawer || pgOpen) rpRelease();
+  }, [panel, drawer, pgOpen, rpRelease]);
+  const rpView = s.rpView;
 
   const silent = muted || autoMuted || volume === 0;
   const blocked = useCallback(() => setAutoMuted(true), []);
@@ -349,6 +368,8 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
           </span>
         </span>
       </div>
+      {live && rpView && <RemotePlayHostChip view={rpView} onOpen={() => setPanel('rp')} onStop={() => s.rpHost?.stopAll()} />}
+      {!live && rpState && focused && <RemotePlayViewerChip state={rpState} hostName={focused.name} onOpen={() => setPanel('rp')} />}
       <div className="stage-chip glass glass--deep">
         <button type="button" className="stage-chip__btn" onClick={() => togglePanel('people')} aria-expanded={panel === 'people'}>
           <Icon name="users" />
@@ -425,6 +446,16 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
       <DockPanel title="Qualidade da sua tela" onClose={close}>
         <QualityControls value={s.settings} onChange={s.updateSettings} tone="dark" />
       </DockPanel>
+    ) : panel === 'rp' ? (
+      live && s.rpHost && rpView ? (
+        <DockPanel title="Remote Play" onClose={close}>
+          <RemotePlayPanel host={s.rpHost} view={rpView} live={live} size={{ w: s.previewStream?.getVideoTracks()[0]?.getSettings().width, h: s.previewStream?.getVideoTracks()[0]?.getSettings().height }} />
+        </DockPanel>
+      ) : rpState ? (
+        <DockPanel title="Remote Play" onClose={close}>
+          <RemotePlayViewerPanel state={rpState} snap={rpv.snap} mode={rpv.mode} onMode={rpv.setMode} />
+        </DockPanel>
+      ) : null
     ) : panel === 'people' ? (
       <DockPanel title="Quem está na sala" onClose={close}>
         {isHost && (
@@ -547,6 +578,10 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
       )}
       <DockDivider />
       {live && <DockButton icon="sliders" label="Qualidade" onClick={() => togglePanel('quality')} expanded={panel === 'quality'} />}
+      {live && windows && (
+        <DockButton icon="gamepad" label="Remote Play" onClick={() => togglePanel('rp')} expanded={panel === 'rp'} pressed={!!rpView?.config.on} />
+      )}
+      {!live && rpState && <DockButton icon="gamepad" label="Remote Play" onClick={() => togglePanel('rp')} expanded={panel === 'rp'} pressed={rpv.snap.engaged} />}
       {s.pg && (
         <>
           <PgDockButtons store={s.pg} isHost={isHost} open={pgOpen} onToggle={() => setPgOpen((o) => !o)} tray={tray} onTray={setTray} hasScreen={anyLive} />
@@ -576,10 +611,11 @@ export function LiveRoom({ s, windows, onLeave }: { s: RoomSession; windows: boo
         top={top}
         tabs={tabs}
         overlay={
-          center || alerts || (hearing && autoMuted) ? (
+          center || alerts || (hearing && autoMuted) || rpState?.allowed ? (
             <>
               {center}
               {alerts}
+              {!center && focused && <RemotePlayHint snap={rpv.snap} hostName={focused.name} />}
               {hearing && autoMuted && (
                 <button type="button" className="unmute-pill" onClick={() => setAutoMuted(false)}>
                   <Icon name="volumeOff" />

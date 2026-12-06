@@ -6,6 +6,7 @@ import {
   type EndReason,
   type PeerInfo,
   type Role,
+  type RpState,
   type RoomSummary,
   type SignalData,
   type SourceKind,
@@ -30,6 +31,7 @@ import { SignalingClient, type SignalingState } from '../../lib/signaling.ts';
 import { signalingUrl } from '../../lib/server-url.ts';
 import { RADIO_HOLD_EVENT } from '../../components/radio/Radio.tsx';
 import { PlaygroundStore } from '../playground/store.ts';
+import { RemotePlayHost, type RpHostView } from '../../lib/remotePlay/host.ts';
 
 const BROWSER_PROCESS = /^(chrome|msedge|brave|opera|vivaldi|firefox|arc)(\.exe)?$/i;
 
@@ -84,6 +86,8 @@ export type Watcher = WatcherConnection & { joinedAt?: number };
 export interface RemoteView {
   stream: MediaStream | null;
   media: ReceiverState;
+  /** Remote Play desta tela, como quem compartilha informou (null = desligado/sem canal). */
+  rp: RpState | null;
 }
 
 export type RoomFatal = 'not-found' | 'bad-host-key' | 'room-full' | 'outdated';
@@ -134,6 +138,13 @@ export interface RoomSession {
   pg: PlaygroundStore | null;
   /** Faixa de som indo na minha transmissão agora (null = sem som). */
   outAudio: MediaStreamTrack | null;
+
+  /* Remote Play */
+  /** Da minha tela: quem assiste pode controlar o meu PC (pela Ponte). */
+  rpHost: RemotePlayHost | null;
+  rpView: RpHostView | null;
+  /** Para onde mandar comandos na tela de outra pessoa. */
+  rpSender: (id: string) => StreamReceiver | null;
 
   /* sala */
   error: string | null;
@@ -190,9 +201,12 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
   const [pg, setPg] = useState<PlaygroundStore | null>(null);
   /** A faixa de som que está indo na transmissão (para o medidor de som). */
   const [outAudio, setOutAudio] = useState<MediaStreamTrack | null>(null);
+  const [rpHost, setRpHost] = useState<RemotePlayHost | null>(null);
+  const [rpView, setRpView] = useState<RpHostView | null>(null);
 
   const sigRef = useRef<SignalingClient | null>(null);
   const bcRef = useRef<Broadcaster | null>(null);
+  const rpRef = useRef<RemotePlayHost | null>(null);
   const ponteRef = useRef<PonteClient>(new PonteClient());
   const tracksRef = useRef<Tracks>(NO_TRACKS);
   const streamInfoRef = useRef<StreamInfo>({ ...OFFLINE_STREAM });
@@ -258,12 +272,14 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
         sig,
         id,
         iceRef.current,
-        (stream) => setRemote((r) => (receiversRef.current.get(id) === rx ? { ...r, [id]: { stream, media: r[id]?.media ?? 'connecting' } } : r)),
-        (media) => setRemote((r) => (receiversRef.current.get(id) === rx ? { ...r, [id]: { stream: r[id]?.stream ?? null, media } } : r)),
+        (stream) => setRemote((r) => (receiversRef.current.get(id) === rx ? { ...r, [id]: { stream, media: r[id]?.media ?? 'connecting', rp: r[id]?.rp ?? null } } : r)),
+        (media) => setRemote((r) => (receiversRef.current.get(id) === rx ? { ...r, [id]: { stream: r[id]?.stream ?? null, media, rp: r[id]?.rp ?? null } } : r)),
       );
+      rx.onRp = (rp) =>
+        setRemote((r) => (receiversRef.current.get(id) === rx && r[id] ? { ...r, [id]: { ...r[id], rp: rp && rp.on ? rp : null } } : r));
       receiversRef.current.set(id, rx);
       rx.setBuffer(bufferFor(id));
-      setRemote((r) => ({ ...r, [id]: { stream: null, media: 'connecting' } }));
+      setRemote((r) => ({ ...r, [id]: { stream: null, media: 'connecting', rp: null } }));
       rx.start();
     }
   }, [dropReceiver]);
@@ -284,6 +300,8 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
       if (t.fromPonte) ponteRef.current.stop();
       stopTracks(t);
       tracksRef.current = NO_TRACKS;
+      // parou de compartilhar: nenhum comando remoto passa mais
+      rpRef.current?.stopAll();
       void bcRef.current?.setTracks(null, null);
       setPreviewStream(null);
       setLive(null);
@@ -307,6 +325,10 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
     setPg(store);
     const bc = new Broadcaster(sig, iceRef.current, refreshWatchers);
     bcRef.current = bc;
+    const rp = new RemotePlayHost(bc, (id) => peersRef.current.get(id)?.name ?? 'Visitante', () => setRpView(rp.view()));
+    rpRef.current = rp;
+    setRpHost(rp);
+    setRpView(rp.view());
     const receivers = receiversRef.current;
     void api
       .ice()
@@ -413,6 +435,10 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
       tracksRef.current = NO_TRACKS;
       for (const rx of receivers.values()) rx.close(false);
       receivers.clear();
+      rp.dispose();
+      rpRef.current = null;
+      setRpHost(null);
+      setRpView(null);
       bc.close();
       store.dispose();
       setPg(null);
@@ -544,6 +570,7 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
   const readRemoteStats = useCallback((id: string) => receiversRef.current.get(id)?.stats() ?? null, []);
   const reconnect = useCallback((id: string) => receiversRef.current.get(id)?.requestOffer(), []);
   const clearError = useCallback(() => setError(null), []);
+  const rpSender = useCallback((id: string) => receiversRef.current.get(id) ?? null, []);
 
   return {
     role,
@@ -569,6 +596,9 @@ export function useRoomSession(code: string, identity: RoomIdentity, initialSett
     remote,
     pg,
     outAudio,
+    rpHost,
+    rpView,
+    rpSender,
     watch,
     readRemoteStats,
     reconnect,

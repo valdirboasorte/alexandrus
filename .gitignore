@@ -5,3 +5,4 @@ native/ponte/bin/
 *.wav
 .worker-progress.md
 .taste-skill/
+native/ponte/.teste/

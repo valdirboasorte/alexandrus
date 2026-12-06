@@ -1,4 +1,4 @@
-import type { ContentKind, SignalData } from '@protocol';
+import { RP_CHANNEL, RP_FAST_CHANNEL, type ContentKind, type SignalData } from '@protocol';
 import type { SignalingClient } from '../signaling.ts';
 import { decide, INITIAL_ADAPT, ladder, type AdaptState, type Step } from './adaptive.ts';
 import { createSenderStatsReader, readNetSample, type SenderStats } from './stats.ts';
@@ -32,6 +32,15 @@ export interface SenderLimits {
   totalBudget?: number;
 }
 
+/** Quem recebe os comandos de Remote Play que chegam pelos canais de dados. */
+export interface InputSink {
+  message(peerId: string, data: unknown, fast: boolean): void;
+  /** O canal confiável abriu (dá para mandar o estado do Remote Play). */
+  open(peerId: string): void;
+  /** A conexão com essa pessoa acabou: solte tudo o que ela segurava. */
+  closed(peerId: string): void;
+}
+
 export interface WatcherConnection {
   id: string;
   name: string;
@@ -48,6 +57,9 @@ interface Peer {
   video: RTCRtpTransceiver;
   audio: RTCRtpTransceiver;
   pendingIce: RTCIceCandidateInit[];
+  /** Canais do Remote Play (criados junto com a oferta). */
+  rp: RTCDataChannel;
+  rpFast: RTCDataChannel;
   readStats: () => Promise<SenderStats>;
   adapt: AdaptState;
   /** Quando conectou (ms); 0 = ainda não. */
@@ -70,6 +82,7 @@ export class Broadcaster {
   private closed = false;
   private ticking = false;
   private readonly timer: number;
+  private sink: InputSink | null = null;
 
   constructor(
     private readonly signaling: SignalingClient,
@@ -81,6 +94,27 @@ export class Broadcaster {
 
   setIceServers(servers: RTCIceServer[]) {
     this.iceServers = servers;
+  }
+
+  setInputSink(sink: InputSink | null) {
+    this.sink = sink;
+  }
+
+  /** Manda uma mensagem pelo canal confiável do Remote Play de uma pessoa (se aberto). */
+  sendControl(peerId: string, text: string): boolean {
+    const ch = this.peers.get(peerId)?.rp;
+    if (!ch || ch.readyState !== 'open') return false;
+    try {
+      ch.send(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Pessoas com o canal do Remote Play aberto. */
+  controlPeers(): string[] {
+    return [...this.peers.values()].filter((p) => p.rp.readyState === 'open').map((p) => p.id);
   }
 
   /** Troca as faixas em todas as conexões. Sem vídeo = parou de compartilhar: fecha todas. */
@@ -174,9 +208,24 @@ export class Broadcaster {
     const video = pc.addTransceiver(this.videoTrack ?? 'video', { direction: 'sendonly', streams: [this.msid] });
     const audio = pc.addTransceiver(this.audioTrack ?? 'audio', { direction: 'sendonly', streams: [this.msid] });
     preferVideoCodecs(video);
+    // Remote Play: teclas/botões em ordem e garantidos; mouse e controle sem retransmissão
+    const rp = pc.createDataChannel(RP_CHANNEL, { ordered: true });
+    const rpFast = pc.createDataChannel(RP_FAST_CHANNEL, { ordered: false, maxRetransmits: 0 });
 
-    const peer: Peer = { id, name, pc, video, audio, pendingIce: [], readStats: createSenderStatsReader(pc), adapt: { ...INITIAL_ADAPT }, connectedAt: 0 };
+    const peer: Peer = { id, name, pc, video, audio, pendingIce: [], rp, rpFast, readStats: createSenderStatsReader(pc), adapt: { ...INITIAL_ADAPT }, connectedAt: 0 };
     this.peers.set(id, peer);
+    rp.onopen = () => {
+      if (this.peers.get(id) === peer) this.sink?.open(id);
+    };
+    rp.onmessage = (ev) => {
+      if (this.peers.get(id) === peer) this.sink?.message(id, ev.data, false);
+    };
+    rpFast.onmessage = (ev) => {
+      if (this.peers.get(id) === peer) this.sink?.message(id, ev.data, true);
+    };
+    rp.onclose = () => {
+      if (this.peers.get(id) === peer) this.sink?.closed(id);
+    };
 
     pc.onicecandidate = (ev) => {
       this.send(id, { kind: 'ice', side: 'pub', candidate: ev.candidate ? ev.candidate.toJSON() : null });
@@ -208,8 +257,12 @@ export class Broadcaster {
     if (!p) return;
     p.pc.onicecandidate = null;
     p.pc.onconnectionstatechange = null;
+    for (const ch of [p.rp, p.rpFast]) {
+      ch.onopen = ch.onmessage = ch.onclose = null;
+    }
     p.pc.close();
     this.peers.delete(id);
+    this.sink?.closed(id);
     this.rebalance();
     if (notify) this.onChange();
   }

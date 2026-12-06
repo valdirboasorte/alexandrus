@@ -243,6 +243,105 @@ Testes: `apps/server/test/playground.test.ts` (motor e WebSocket),
 e `apps/web/e2e/arremessos.e2e.mjs` (arremessos, rodo e mosca, com janelas de
 tamanhos diferentes).
 
+## Remote Play (quem assiste também joga)
+
+Quem compartilha pode deixar quem está assistindo mandar teclado, mouse e
+controle para o PC dele. Os comandos chegam ao Windows como se os dispositivos
+estivessem ligados ali: o jogo não sabe a diferença e não precisa estar
+instalado no PC de quem assiste.
+
+```
+ espectador (navegador)                    quem compartilha (navegador)               PC de quem compartilha
+ teclado/mouse/Gamepad API                                                                Windows
+   │  RemotePlayViewer                        RemotePlayHost                           Alexandrus Ponte 0.2
+   │                                          (permissões, limites, validação)        ├─ SendInput (scancode, mouse)
+   ├─ DataChannel 'rp' (confiável) ───────────►│                                      └─ ViGEmBus (Xbox 360 / DualShock 4 virtual)
+   └─ DataChannel 'rp-fast' (sem retransmissão)►│── ws://127.0.0.1:47613/input ───────────►
+                     mesma RTCPeerConnection do vídeo (DTLS), sem passar pelo servidor
+```
+
+### Por que assim
+
+- **Na mesma conexão do vídeo.** O apresentador cria dois `RTCDataChannel`
+  junto com a oferta (`Broadcaster.addViewer`). Os comandos vão direto entre os
+  dois navegadores, cifrados (DTLS), com a latência do próprio WebRTC e sem
+  mudar o servidor de salas (Node e Worker continuam iguais). Só quem está de
+  fato recebendo a transmissão tem canal: comando fora da sessão não tem por
+  onde chegar. Quando o espectador reconecta (ICE falhou, oferta nova), os
+  canais nascem de novo com a conexão.
+- **Dois canais.** `rp` (em ordem, garantido) leva teclas, botões, rolagem e o
+  estado do Remote Play; `rp-fast` (`ordered: false`, `maxRetransmits: 0`) leva
+  movimento do mouse e o estado completo dos controles. Perder um pacote de
+  movimento não importa e não pode atrasar uma tecla. Movimento é agrupado por
+  quadro no espectador e descartado se o canal encher (rede travada) em vez de
+  acumular atraso.
+- **A injeção fica na Ponte.** Navegador não aperta teclas no sistema. A Ponte
+  (que já roda no PC para o áudio) ganhou um segundo cliente WebSocket,
+  `/input`, independente do áudio: ligar o Remote Play não derruba a captura de
+  som. Antes de abrir, a página consulta `GET /status` (`input: true` só existe
+  na 0.2): uma Ponte 0.1 trataria `/input` como o cliente de áudio.
+- **Teclado por scancode.** O espectador manda `KeyboardEvent.code` (posição
+  física); quem compartilha traduz pela tabela `KEY_SCANCODES` e a Ponte usa
+  `SendInput` com `KEYEVENTF_SCANCODE`. Jogos leem posição (WASD), inclusive por
+  DirectInput/Raw Input, e o caractere sai no layout do anfitrião (ABNT2, US…).
+- **Mouse em dois modos.** Livre: posição 0..1 dentro da imagem, mapeada pela
+  Ponte no retângulo visível da janela alvo (DWM extended frame bounds, o mesmo
+  que a captura de janela mostra) ou no monitor, com a Ponte em DPI por monitor.
+  Travado: Pointer Lock no espectador e movimento relativo (`MOUSEEVENTF_MOVE`),
+  que gera Raw Input como um mouse de verdade — para câmera e tiro.
+- **Controle virtual pelo ViGEmBus.** A Ponte fala com o driver por
+  `DeviceIoControl` (protocolo portado do ViGEmClient, MIT), sem DLL extra. Cada
+  controle de cada espectador vira um Xbox 360 (XInput) ou DualShock 4 (HID) —
+  o PS Remote Play só aceita controle de PlayStation. Até 4 no total (limite do
+  XInput), 2 por espectador. O espectador manda o estado inteiro a cada mudança
+  e a cada 100 ms; sem notícia por 1 s a Ponte põe o controle em repouso.
+
+### Segurança e permissões
+
+| Camada | Regra |
+| --- | --- |
+| Padrão | Desligado. A configuração vive só na memória da aba: recarregou, desligou. Parou de compartilhar, desligou. |
+| Quem | "Todos que assistem" ou "Só quem eu marcar"; bloquear uma pessoa; tipos de dispositivo (teclado, mouse, controle) separados. Não existe pedido de controle. |
+| Página de quem compartilha | `parseRpUp` descarta qualquer mensagem fora do formato (tipo, faixa de valores, tecla fora da tabela, mais de 512 bytes, tipo no canal errado). Balde de fichas por pessoa e por canal (400/s rápido, 120/s confiável); estourar 600 vezes em 10 s bloqueia a pessoa até o anfitrião liberar. Soltar tecla/botão sempre passa (nada fica preso). |
+| Ponte | Nada passa sem `arm` (alvo escolhido). Alvo "janela": teclado e mouse só valem com uma janela daquele processo em primeiro plano. Tecla Windows nunca passa; Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc e Ctrl+Shift+Esc são descartados. Origem conferida como no áudio; só `127.0.0.1`. |
+| Corte | Botão "Cortar todos os comandos", o "×" do chip no topo e o atalho global `Ctrl+Shift+F11` (RegisterHotKey na Ponte) desarmam na hora e soltam tudo. Página fechada, Ponte fechada ou outra aba assumindo: solta tudo e desliga os controles virtuais. A janela alvo fechou: desliga sozinho. |
+
+Alvo "tela inteira" (monitor) existe para jogos que não cabem numa janela só,
+mas aí os comandos valem em qualquer janela — o painel avisa. Se o alvo é um
+navegador, o painel avisa que quem joga pode clicar em outras abas.
+
+### Limites reais
+
+- **Precisa da Ponte 0.2 no PC de quem compartilha** (Windows). Teclado e mouse
+  não precisam de mais nada; controle precisa do driver ViGEmBus instalado.
+- **Jogos como administrador** só recebem `SendInput` se a Ponte também estiver
+  como administrador (UIPI do Windows).
+- **Anti-cheat**: alguns jogos ignoram entrada injetada (marca `LLMHF_INJECTED`)
+  ou bloqueiam drivers virtuais. O controle ViGEm costuma passar onde o teclado
+  injetado não passa, mas não há garantia.
+- **Teclado e mouse são um só** no Windows: comandos de várias pessoas se
+  misturam (segurar W de um e S de outro). Controles são separados por pessoa.
+- **Gamepad API** só existe em contexto seguro (HTTPS ou localhost) e só entrega
+  dados com a aba do espectador em foco. Num teste em rede local por
+  `http://192.168…` o controle do espectador não aparece; em produção (HTTPS)
+  aparece.
+- Remote Play vale na tela em foco (não no modo "Lado a lado").
+- Latência: a do WebRTC (o comando segue o mesmo caminho do vídeo) mais o
+  tempo da imagem voltar. Medido no e2e local: ~55–60 ms da tecla no
+  espectador até a janela no anfitrião, incluindo o Playwright.
+
+### Testes
+
+- `node native/ponte/tools/input-smoke.mjs` — a Ponte sozinha contra uma janela
+  de teste (`janela-teste.ps1`) e o XInput (`xinput.ps1`): teclado, mouse
+  absoluto/relativo, botões, rolagem, teclas bloqueadas, atalho de pânico,
+  soltar tudo ao desconectar, Xbox 360 e DualShock 4 virtuais.
+- `node apps/web/e2e/remoteplay-input.e2e.mjs` — ponta a ponta com dois Chromes
+  reais: desligado por padrão, teclado, mouse, controle (gamepad simulado no
+  espectador visto pelo XInput do anfitrião), quem está jogando, bloquear e
+  cortar. Usa a porta padrão da Ponte: feche a sua antes. A janela de teste vem
+  para a frente por alguns segundos.
+
 ## Implantação
 
 | Peça | Onde | Observação |

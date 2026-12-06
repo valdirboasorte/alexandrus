@@ -13,6 +13,7 @@
 import type { PgAction, PgEvent } from './playground.ts';
 
 export * from './playground.ts';
+export * from './remote-play.ts';
 
 export const PROTOCOL_VERSION = 2;
 

@@ -63,6 +63,31 @@ export function PontePage() {
             )}
           </section>
 
+          <section className="prose-panel glass glass--frost" aria-labelledby="remote-play">
+            <h2 id="remote-play">Remote Play: quem assiste também joga</h2>
+            <p>
+              A partir da versão 0.2, a Ponte também recebe os comandos de quem está assistindo a sua tela e os entrega ao Windows como se o
+              teclado, o mouse e o controle estivessem ligados no seu PC. Na sala, durante a transmissão, abra o botão de controle na barra, escolha
+              a janela do jogo e ligue “Deixar quem assiste jogar”. Vem desligado.
+            </p>
+            <ul>
+              <li>
+                <strong>Teclado e mouse:</strong> funcionam só com a Ponte aberta, nada mais a instalar.
+              </li>
+              <li>
+                <strong>Controle:</strong> precisa do driver gratuito <strong>ViGEmBus</strong> (o mesmo do DS4Windows e de outros apps de
+                controle). Com ele, a Ponte cria um controle de Xbox 360 ou de DualShock 4 virtual para cada controle de quem assiste.
+              </li>
+              <li>
+                <strong>Para cortar na hora:</strong> o botão vermelho no painel, o “×” no chip do topo ou <code>Ctrl+Shift+F11</code> em qualquer
+                lugar do Windows.
+              </li>
+              <li>
+                Jogos abertos como administrador só recebem comandos se a Ponte também for aberta como administrador (regra do Windows).
+              </li>
+            </ul>
+          </section>
+
           <section className="prose-panel glass glass--frost" aria-labelledby="seguranca">
             <h2 id="seguranca">Segurança</h2>
             <ul>
@@ -70,6 +95,10 @@ export function PontePage() {
               <li>Aceita apenas páginas do Alexandrus (lista de origens permitidas). Um site qualquer não consegue ouvir seus programas.</li>
               <li>Só captura quando você escolhe um aplicativo na sala, e para quando você encerra a transmissão.</li>
               <li>O Chrome e o Edge podem pedir permissão para o site “acessar dispositivos na rede local”: é essa conversa com a Ponte.</li>
+              <li>
+                Remote Play: nenhum comando passa sem você ligar na sala. Por padrão os comandos só valem com a janela do jogo na frente; a tecla
+                Windows, Alt+Tab, Alt+F4 e Ctrl+Esc são descartados; ao fechar a sala ou a Ponte, tudo o que estava apertado é solto.
+              </li>
             </ul>
           </section>
 
